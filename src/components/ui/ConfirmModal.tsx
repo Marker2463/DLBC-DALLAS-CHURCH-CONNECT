@@ -46,13 +46,13 @@ export function ConfirmModal({
       aria-labelledby="confirm-modal-title"
       className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
     >
-      <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-surface p-6 shadow-xl border border-primary/10 text-primary animate-in fade-in zoom-in-95 duration-150">
+      <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-surface p-6 shadow-xl border border-outline text-primary animate-in fade-in zoom-in-95 duration-150">
         <button
           type="button"
           onClick={onClose}
           disabled={loading}
           aria-label="Close dialog"
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-primary-muted hover:bg-primary/5 hover:text-primary transition-colors cursor-pointer disabled:opacity-50"
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-primary-muted hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer disabled:opacity-50"
         >
           <X size={18} />
         </button>
@@ -62,7 +62,7 @@ export function ConfirmModal({
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${
               danger
                 ? 'bg-red-50 text-[#b93c3c] border-red-200'
-                : 'bg-stone-100 text-stone-700 border-stone-200'
+                : 'bg-surface-dim text-primary border-outline'
             }`}
           >
             <AlertCircle size={20} />
@@ -81,12 +81,12 @@ export function ConfirmModal({
           {description}
         </p>
 
-        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-primary/10">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-outline">
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
-            className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-control bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary hover:bg-primary/5 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-control bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary hover:bg-surface-dim transition-colors cursor-pointer disabled:opacity-50"
           >
             {cancelLabel}
           </button>
@@ -94,10 +94,10 @@ export function ConfirmModal({
             type="button"
             onClick={onConfirm}
             disabled={loading}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-5 py-2 font-sans text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer disabled:opacity-50 ${
+            className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-5 py-2 font-sans text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50 ${
               danger
-                ? 'bg-[#b93c3c] hover:bg-[#a83232]'
-                : 'bg-[#1c202e] hover:bg-[#1c202e]/90'
+                ? 'bg-[#b93c3c] text-white hover:bg-[#a83232]'
+                : 'bg-primary text-primary-fg hover:bg-primary/90'
             }`}
           >
             {loading ? (

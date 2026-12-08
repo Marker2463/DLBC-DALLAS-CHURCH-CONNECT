@@ -17,7 +17,7 @@ export function MetaRow({
   const stageFormatted = (stage || 'Under Review').replace(/_/g, ' ');
 
   return (
-    <div className={`grid grid-cols-2 sm:grid-cols-3 gap-6 border-t border-primary/10 pt-6 ${className}`}>
+    <div className={`grid grid-cols-2 sm:grid-cols-3 gap-6 border-t border-outline pt-6 ${className}`}>
       <div>
         <span className="block font-sans text-xs text-primary-muted uppercase tracking-widest mb-1">
           Urgency

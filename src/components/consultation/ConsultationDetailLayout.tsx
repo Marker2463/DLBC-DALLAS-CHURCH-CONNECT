@@ -21,7 +21,7 @@ export function ConsultationDetailLayout({
   bannerMessages,
 }: ConsultationDetailLayoutProps) {
   return (
-    <div className="min-h-screen bg-[#faf8f5] py-10 sm:py-12 pb-32">
+    <div className="min-h-screen bg-background py-10 sm:py-12 pb-32">
       <div className="max-w-[1232px] mx-auto px-4 sm:px-6 w-full">
         {/* Page Header (No white header band, warm off-white background) */}
         {pageHeader}

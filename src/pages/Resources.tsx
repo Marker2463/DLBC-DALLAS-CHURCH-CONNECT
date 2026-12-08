@@ -84,7 +84,7 @@ export function Resources() {
             triggerLabel="Disclaimer"
             align="right"
             widthClass="sm:w-96"
-            triggerClassName="inline-flex items-center gap-1.5 rounded-lg border border-secondary/25 bg-white px-3 py-1.5 text-xs font-semibold text-secondary hover:bg-secondary/5 transition-colors cursor-pointer whitespace-nowrap"
+            triggerClassName="inline-flex items-center gap-1.5 rounded-lg border border-secondary/35 bg-surface px-3 py-1.5 text-xs font-semibold text-secondary hover:bg-secondary/10 transition-colors cursor-pointer whitespace-nowrap"
           >
             <p>
               DLBC Church Connect is a volunteer-led pastoral consultation platform and does not provide 24/7 acute crisis or emergency response.
@@ -107,7 +107,7 @@ export function Resources() {
           </a>
           <a 
             href="tel:988" 
-            className="w-full sm:w-auto min-h-[44px] bg-white hover:bg-primary/5 border border-primary/20 text-primary font-sans text-sm font-semibold px-6 py-3 rounded-lg active-sink flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+            className="w-full sm:w-auto min-h-[44px] bg-surface hover:bg-surface-dim border border-control/60 text-primary font-sans text-sm font-semibold px-6 py-3 rounded-lg active-sink flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
           >
             <Phone size={18} className="text-primary-muted" />
             Suicide &amp; Crisis Lifeline (988)

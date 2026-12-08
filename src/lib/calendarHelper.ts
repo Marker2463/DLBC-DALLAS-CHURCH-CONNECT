@@ -19,8 +19,10 @@ export function generateGoogleCalendarUrl(consultation: Consultation): string {
   const dates = `${formatGoogleCalendarDate(start)}/${formatGoogleCalendarDate(end)}`;
   const title = encodeURIComponent(`DLBC Pastoral Consultation — ${consultation.category || 'Pastoral Care'}`);
   
-  const meetUrl = consultation.meetingLink || consultation.googleMeetUrl;
+  const meetUrl = consultation.meetingLink || consultation.googleMeetUrl || consultation.meetUrl;
   const isOnline = consultation.meetingMethod !== 'in_person';
+  const isZoom = consultation.meetingMethod === 'zoom';
+  const breakoutName = consultation.zoomBreakoutRoom?.roomName;
 
   const details = encodeURIComponent(
     `DLBC Church Connect — Confidential Pastoral Care Session\n\n` +
@@ -28,7 +30,10 @@ export function generateGoogleCalendarUrl(consultation: Consultation): string {
     `• Spiritual Leader / Pastor: ${consultation.leaderName || 'Pastoral Team'}\n` +
     `• Category: ${consultation.category || 'General Consultation'}\n` +
     `• Urgency: ${(consultation.urgency || 'Normal').toUpperCase()}\n` +
-    (meetUrl ? `• Video Room (Google Meet): ${meetUrl}\n` : '') +
+    (isZoom && breakoutName ? `• Zoom Breakout Room: ${breakoutName}\n` : '') +
+    (meetUrl
+      ? `• Video Room (${isZoom ? 'Zoom Breakout Room' : 'Google Meet'}): ${meetUrl}\n`
+      : '') +
     (consultation.meetingMethod === 'in_person' ? `• Location: ${consultation.meetingLocation || 'Church Sanctuary'}\n` : '') +
     `\nReason for consultation: "${consultation.reason || 'Spiritual guidance & prayer'}"\n\n` +
     `Pastoral Non-Disclosure & Confidentiality Assured.`
@@ -36,7 +41,7 @@ export function generateGoogleCalendarUrl(consultation: Consultation): string {
 
   const location = encodeURIComponent(
     isOnline
-      ? (meetUrl || 'Google Meet Video Sanctuary')
+      ? (meetUrl || (isZoom ? 'DLBC Zoom Breakout Sanctuary' : 'Google Meet Video Sanctuary'))
       : (consultation.meetingLocation || 'DLBC Church Office / Sanctuary')
   );
 

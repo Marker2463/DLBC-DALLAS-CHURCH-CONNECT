@@ -20,15 +20,15 @@ export function Ministry() {
             className="absolute inset-0 bg-cover bg-center opacity-30 group-hover:opacity-40 transition-opacity duration-500 mix-blend-multiply" 
             style={{ backgroundImage: `url(${pewsImg})` }}
           ></div>
-          <div className="absolute inset-0 bg-gradient-to-t from-background/90 via-background/40 to-transparent"></div>
+          <div className="absolute inset-0 bg-gradient-to-t from-background/95 via-background/45 to-transparent"></div>
           
           <div className="relative z-10">
-            <span className="inline-block bg-background px-3 py-1 rounded font-sans text-xs font-semibold text-primary mb-4 shadow-sm">Featured</span>
+            <span className="inline-block bg-background border border-outline px-3 py-1 rounded font-sans text-xs font-semibold text-primary mb-4 shadow-sm">Featured</span>
             <h2 className="font-serif text-2xl sm:text-3xl md:text-4xl text-primary mb-3">Youth Leadership Program</h2>
             <p className="font-sans text-sm sm:text-base text-primary-muted mb-6 max-w-md">
               Guiding the next generation through thoughtful mentorship, scriptural study, and hands-on community service projects.
             </p>
-            <Link to="/auth/login" className="inline-flex min-h-[40px] items-center gap-2 font-sans text-sm font-medium text-primary hover:text-secondary transition-colors border border-primary/10 bg-background/50 backdrop-blur-sm rounded-md px-4 py-2 hover:bg-background">
+            <Link to="/auth/login" className="inline-flex min-h-[40px] items-center gap-2 font-sans text-sm font-medium text-primary hover:text-secondary transition-colors border border-outline bg-background/70 backdrop-blur-sm rounded-md px-4 py-2 hover:bg-background">
               Explore Program <ArrowRight size={16} />
             </Link>
           </div>
@@ -75,11 +75,11 @@ export function Ministry() {
             <p className="font-sans text-sm sm:text-base text-primary-muted mb-6 sm:mb-8 max-w-lg">
               Discerning vocation as a spiritual practice. Workshops and guidance for integrating faith into professional life.
             </p>
-            <Link to="/resources" className="inline-flex min-h-[44px] items-center justify-center px-6 py-3 bg-[#1c202e] text-white font-sans text-sm font-medium rounded hover:bg-primary/90 transition-colors">
+            <Link to="/resources" className="inline-flex min-h-[44px] items-center justify-center px-6 py-3 bg-primary text-primary-fg font-sans text-sm font-medium rounded hover:bg-primary/90 transition-colors">
               View Resources
             </Link>
           </div>
-          <div className="flex-1 w-full max-w-sm rounded-lg overflow-hidden border border-primary/10">
+          <div className="flex-1 w-full max-w-sm rounded-lg overflow-hidden border border-outline">
             <img 
               src={studyImg} 
               alt="Study" 

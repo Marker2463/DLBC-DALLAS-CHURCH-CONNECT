@@ -83,21 +83,21 @@ export function ReasonCard({
             aria-label="Edit your reason for consultation"
             value={reasonDraft}
             onChange={(e) => setReasonDraft(e.target.value)}
-            className="w-full bg-[#faf8f5] border border-primary/20 rounded-md p-4 font-sans text-sm text-primary focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/60 transition-all resize-y min-h-[120px]"
+            className="w-full bg-background border border-control/60 rounded-md p-4 font-sans text-sm text-primary focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/60 transition-all resize-y min-h-[120px]"
           />
           <div className="flex justify-end">
             <button
               type="button"
               onClick={handleSave}
               disabled={isSaving}
-              className="px-5 py-2.5 min-h-[44px] bg-[#1c202e] text-white rounded-lg text-sm font-semibold hover:bg-[#1c202e]/90 transition-colors cursor-pointer shadow-sm disabled:opacity-50"
+              className="px-5 py-2.5 min-h-[44px] bg-primary text-primary-fg rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors cursor-pointer shadow-sm disabled:opacity-50"
             >
               {isSaving ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
         </div>
       ) : (
-        <div className="prose prose-sm font-sans text-primary mb-8 border-l-2 border-primary/20 pl-6 py-2 italic whitespace-pre-wrap bg-[#faf8f5] rounded-r-lg break-words">
+        <div className="prose prose-sm font-sans text-primary mb-8 border-l-2 border-primary/25 pl-6 py-2 italic whitespace-pre-wrap bg-background rounded-r-lg break-words">
           "{consultation.reason && consultation.reason.trim() && consultation.reason !== 'No description provided.'
             ? consultation.reason 
             : 'No additional details provided.'}"
@@ -105,7 +105,7 @@ export function ReasonCard({
       )}
 
       {/* 3-Column MetaRow: URGENCY | CATEGORY | TIMELINE STAGE */}
-      <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-6 border-t border-primary/10 pt-6">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-6 border-t border-outline pt-6">
         <div>
           <span className="block font-sans text-xs text-primary-muted uppercase tracking-widest mb-1">
             Urgency

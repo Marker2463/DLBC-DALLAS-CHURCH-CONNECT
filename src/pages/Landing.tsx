@@ -15,7 +15,7 @@ export function Landing() {
         </p>
         <Link 
           to="/auth/login" 
-          className="bg-primary text-white font-sans text-base font-medium px-8 py-4 rounded-lg hover:bg-primary/90 transition-colors active-sink shadow-sm w-full sm:w-auto text-center"
+          className="bg-primary text-primary-fg font-sans text-base font-medium px-8 py-4 rounded-lg hover:bg-primary/90 transition-colors active-sink shadow-sm w-full sm:w-auto text-center"
         >
           Begin Consultation
         </Link>
@@ -52,8 +52,8 @@ export function Landing() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
             {/* Card 1 */}
             <div className="bg-background rounded-lg p-6 sm:p-10 halo-border flex flex-col items-center text-center transition-transform hover:-translate-y-1 duration-300">
-              <div className="w-14 h-14 rounded-full bg-[#f4efe6] border border-[#e6dfd3] flex items-center justify-center shadow-sm mb-6">
-                <span className="font-serif text-lg text-[#2c2a29] font-medium tracking-wide">SJ</span>
+              <div className="w-14 h-14 rounded-full bg-surface-dim border border-outline flex items-center justify-center shadow-sm mb-6">
+                <span className="font-serif text-lg text-primary font-medium tracking-wide">SJ</span>
               </div>
               <h3 className="font-serif text-2xl text-primary mb-2">Sarah Jenkins</h3>
               <span className="font-sans text-xs font-bold text-secondary uppercase tracking-[0.2em] mb-4 block">Youth Leader</span>
@@ -68,8 +68,8 @@ export function Landing() {
             
             {/* Card 2 */}
             <div className="bg-background rounded-lg p-6 sm:p-10 halo-border flex flex-col items-center text-center transition-transform hover:-translate-y-1 duration-300">
-              <div className="w-14 h-14 rounded-full bg-[#f4efe6] border border-[#e6dfd3] flex items-center justify-center shadow-sm mb-6">
-                <span className="font-serif text-lg text-[#2c2a29] font-medium tracking-wide">DM</span>
+              <div className="w-14 h-14 rounded-full bg-surface-dim border border-outline flex items-center justify-center shadow-sm mb-6">
+                <span className="font-serif text-lg text-primary font-medium tracking-wide">DM</span>
               </div>
               <h3 className="font-serif text-2xl text-primary mb-2">David Miller</h3>
               <span className="font-sans text-xs font-bold text-secondary uppercase tracking-[0.2em] mb-4 block">Children Leader</span>

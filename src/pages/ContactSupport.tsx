@@ -129,7 +129,7 @@ export function ContactSupport() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="How can we help?"
-                  className="w-full bg-background border border-primary/20 rounded-md p-3.5 sm:p-4 font-sans text-sm text-primary focus:outline-none focus:border-secondary/60 focus:ring-1 focus:ring-secondary/60 transition-all placeholder:text-primary-muted"
+                  className="w-full bg-background border border-control/60 rounded-md p-3.5 sm:p-4 font-sans text-sm text-primary focus:outline-none focus:border-secondary/60 focus:ring-1 focus:ring-secondary/60 transition-all placeholder:text-primary-muted"
                 />
               </div>
               <div>
@@ -140,7 +140,7 @@ export function ContactSupport() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="your@email.com"
-                  className="w-full bg-background border border-primary/20 rounded-md p-3.5 sm:p-4 font-sans text-sm text-primary focus:outline-none focus:border-secondary/60 focus:ring-1 focus:ring-secondary/60 transition-all placeholder:text-primary-muted"
+                  className="w-full bg-background border border-control/60 rounded-md p-3.5 sm:p-4 font-sans text-sm text-primary focus:outline-none focus:border-secondary/60 focus:ring-1 focus:ring-secondary/60 transition-all placeholder:text-primary-muted"
                 />
               </div>
               <div>
@@ -151,12 +151,12 @@ export function ContactSupport() {
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="Please provide details..."
-                  className="w-full bg-background border border-primary/20 rounded-md p-3.5 sm:p-4 font-sans text-sm text-primary focus:outline-none focus:border-secondary/60 focus:ring-1 focus:ring-secondary/60 transition-all resize-y placeholder:text-primary-muted"
+                  className="w-full bg-background border border-control/60 rounded-md p-3.5 sm:p-4 font-sans text-sm text-primary focus:outline-none focus:border-secondary/60 focus:ring-1 focus:ring-secondary/60 transition-all resize-y placeholder:text-primary-muted"
                 />
               </div>
               <button 
                 type="submit"
-                className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-white font-sans text-sm font-medium py-3.5 sm:py-4 rounded-md transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm active-sink"
+                className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-primary-fg font-sans text-sm font-medium py-3.5 sm:py-4 rounded-md transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm active-sink"
               >
                 Submit Request <ArrowRight size={16} />
               </button>

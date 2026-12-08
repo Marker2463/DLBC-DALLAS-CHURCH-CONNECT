@@ -2,11 +2,11 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, Lock, AlertTriangle, Clock, Check, Calendar as CalendarIcon } from 'lucide-react';
 import { useAuth } from '../../lib/AuthContext';
-import { db, Consultation } from '../../lib/firebase';
-import { collection, addDoc, doc, setDoc } from 'firebase/firestore';
+import { db } from '../../lib/firebase';
 import { PageTitle } from '../../components/PageTitle';
-import { buttonSizes, buttonTokens, generateShortCode } from '../../lib/canonical';
+import { buttonSizes, buttonTokens } from '../../lib/canonical';
 import { useToast } from '../../components/ui/ToastProvider';
+import { formatDateKey, isDayInPast, isSlotBookable, normalizeSlotLabel, parseSlotToDate } from '../../lib/slotUtils';
 
 import { StepSchedule } from '../../components/member/StepSchedule';
 
@@ -41,7 +41,7 @@ const urgencies = [
 
 export function Request() {
   const navigate = useNavigate();
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, getIdToken } = useAuth();
   const { showToast } = useToast();
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState(categories[0]);
@@ -93,32 +93,49 @@ export function Request() {
       });
       return;
     }
-    
+
+    if (isDayInPast(selectedDate) || !isSlotBookable(selectedTimeSlot, selectedDate)) {
+      showToast({
+        variant: 'warning',
+        title: 'Upcoming Time Required',
+        message: 'That time slot has already passed. Please choose an upcoming time within the consultant\'s availability.',
+      });
+      setSelectedTimeSlot(null);
+      return;
+    }
+
     setIsSubmitting(true);
-    
+
     try {
-      // Calculate ISO string for selected time
-      const [time, modifier] = selectedTimeSlot.split(' ');
-      let [hours, minutes] = time.split(':');
-      let hrs = parseInt(hours, 10);
-      if (hrs === 12) {
-        hrs = modifier === 'AM' ? 0 : 12;
-      } else if (modifier === 'PM') {
-        hrs += 12;
+      const finalDate = parseSlotToDate(selectedTimeSlot, selectedDate);
+      if (Number.isNaN(finalDate.getTime()) || finalDate.getTime() <= Date.now()) {
+        showToast({
+          variant: 'warning',
+          title: 'Invalid Time Selected',
+          message: 'Please choose a valid future consultation time.',
+        });
+        setSelectedTimeSlot(null);
+        return;
       }
-      
-      const finalDate = new Date(selectedDate);
-      finalDate.setHours(hrs, parseInt(minutes, 10), 0, 0);
 
       const scheduledStart = finalDate.toISOString();
       const scheduledEnd = new Date(finalDate.getTime() + 45 * 60000).toISOString();
       const chosenMethod = meetingMethod || 'google_meet';
+      const dateKey = formatDateKey(selectedDate);
+      const timeSlot = normalizeSlotLabel(selectedTimeSlot);
 
-      // Canonical Backend Consultation Creation Flow
-      // Provisions the single Google Meet instance with pastor host controls and stores it in Firebase
+      const idToken = await getIdToken();
+      if (!idToken) {
+        throw new Error('Please sign in again before submitting your request.');
+      }
+
+      // Canonical Backend Consultation Creation Flow with atomic slot locking
       const res = await fetch('/api/consultations/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           memberId: user.uid,
           memberEmail: user.email || null,
@@ -132,56 +149,45 @@ export function Request() {
           selectedTime: scheduledStart,
           scheduledStart,
           scheduledEnd,
+          dateKey,
+          timeSlot,
           meetingMethod: chosenMethod,
           meetingLocation: chosenMethod === 'in_person' ? meetingLocation : null,
           maskIdentity,
         }),
       });
 
-      let consultationId = '';
-      if (res.ok) {
-        const data = await res.json();
-        consultationId = data.consultationId;
-      } else {
-        // Safe fallback: direct Firestore write if backend endpoint encounters unexpected network error
-        const docRef = doc(collection(db, 'consultations'));
-        consultationId = docRef.id;
-        const fallbackData: any = {
-          memberId: user.uid,
-          memberEmail: user.email || null,
-          memberName: maskIdentity ? 'Anonymous' : (user.displayName || 'Member'),
-          leaderId: selectedLeaderId || null,
-          leaderName: selectedLeaderName || 'Assigned Pastoral Leader',
-          leaderEmail: selectedLeaderEmail || null,
-          category,
-          urgency,
-          reason,
-          attachments: [],
-          selectedTime: scheduledStart,
-          scheduledStart,
-          scheduledEnd,
-          status: 'submitted',
-          isLocked: false,
-          shortCode: generateShortCode(),
-          meetingMethod: chosenMethod,
-          meetingLocation: chosenMethod === 'in_person' ? meetingLocation : null,
-          journeyTimeline: [
-            { status: 'Request Submitted', timestamp: new Date().toISOString(), description: 'Your request has been securely submitted.' }
-          ],
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-        await setDoc(docRef, fallbackData);
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        if (res.status === 409) {
+          setSelectedTimeSlot(null);
+          showToast({
+            variant: 'warning',
+            title: 'Time Slot Just Taken',
+            message: data?.error || 'This slot was just booked by another member. Please choose another available time.',
+          });
+          return;
+        }
+        if (res.status === 400) {
+          showToast({
+            variant: 'warning',
+            title: 'Slot Unavailable',
+            message: data?.error || 'Please choose a valid future time slot.',
+          });
+          return;
+        }
+        throw new Error(data?.error || 'Unable to submit your consultation request.');
       }
-      
-      // Navigate to the Details page
+
+      const consultationId = data.consultationId;
       navigate(`/member/request/${consultationId}`);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error creating consultation: ", error);
       showToast({
         variant: 'error',
         title: 'Submission Failed',
-        message: 'Unable to submit your consultation request. Please try again.',
+        message: error?.message || 'Unable to submit your consultation request. Please try again.',
       });
     } finally {
       setIsSubmitting(false);
@@ -211,7 +217,7 @@ export function Request() {
               { stepNum: 5, label: "Schedule" }
             ].map((s) => (
               <div key={s.stepNum} className="flex flex-col items-center gap-2">
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center font-sans text-sm ${step >= s.stepNum ? 'bg-primary text-white' : 'bg-surface text-primary-muted halo-border'}`}>
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center font-sans text-sm ${step >= s.stepNum ? 'bg-primary text-primary-fg' : 'bg-surface text-primary-muted halo-border'}`}>
                   {step > s.stepNum ? <Check size={16} /> : s.stepNum}
                 </div>
                 <span className={`hidden sm:inline font-sans text-xs uppercase tracking-wider ${step >= s.stepNum ? 'text-primary font-semibold' : 'text-primary-muted font-medium'}`}>{s.label}</span>
@@ -270,7 +276,7 @@ export function Request() {
                       onChange={() => setUrgency(urg.id)} 
                     />
                     <div className="w-full p-6 bg-surface rounded-lg halo-border peer-checked:border-primary peer-checked:bg-surface-dim/30 transition-all duration-300 flex items-start gap-4 active-sink">
-                      <div className={`p-2 rounded-full mt-1 transition-colors ${urgency === urg.id ? 'bg-primary text-white' : 'bg-background text-primary-muted group-hover:text-secondary'}`}>
+                      <div className={`p-2 rounded-full mt-1 transition-colors ${urgency === urg.id ? 'bg-primary text-primary-fg' : 'bg-background text-primary-muted group-hover:text-secondary'}`}>
                         <Icon size={20} />
                       </div>
                       <div className="flex-1">
@@ -304,7 +310,7 @@ export function Request() {
               />
             </div>
 
-            <div className="bg-[#1c202e] text-white rounded-2xl p-6 relative overflow-hidden shadow-md">
+            <div className="bg-[#1c202e] text-white rounded-2xl p-6 relative overflow-hidden shadow-md border border-white/10">
               <div className="relative z-10">
                 <div className="flex items-center gap-2 text-white/90 font-sans text-xs uppercase tracking-widest mb-3 font-semibold">
                   <Lock size={14} className="text-[#ffb3ae]" />
@@ -346,7 +352,7 @@ export function Request() {
               <p className="font-sans text-sm text-primary-muted mb-2">Choose the format that feels right for this conversation.</p>
               
               {[
-                { id: 'zoom', title: 'Video Call — Zoom', subtext: 'Join from any device via Zoom.' },
+                { id: 'zoom', title: 'Video Call — Zoom Breakout Room', subtext: 'Join the church Zoom session and enter your assigned private Breakout Room with your leader.' },
                 { id: 'google_meet', title: 'Video Call — Google Meet', subtext: 'Join directly from your browser, no download required.' },
                 { id: 'in_person', title: 'In-Person', subtext: 'Meet with your pastor or leader on campus.' }
               ].map((m) => (
@@ -376,7 +382,7 @@ export function Request() {
                     id="campus-location"
                     value={meetingLocation}
                     onChange={(e) => setMeetingLocation(e.target.value)}
-                    className="w-full bg-surface border border-primary/20 rounded-lg p-4 font-sans text-base text-primary focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary/20 transition-all cursor-pointer appearance-none"
+                    className="w-full bg-surface border border-control/60 rounded-lg p-4 font-sans text-base text-primary focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary/20 transition-all cursor-pointer appearance-none"
                     required
                   >
                     <option value="" disabled>[ Select a location ▾ ]</option>
@@ -396,6 +402,14 @@ export function Request() {
             <StepSchedule 
               category={category}
               onSlotSelected={(lId, lName, d, t, lEmail) => {
+                if (!lId || !t) {
+                  setSelectedLeaderId(null);
+                  setSelectedLeaderName(null);
+                  setSelectedLeaderEmail(null);
+                  setSelectedDate(null);
+                  setSelectedTimeSlot(null);
+                  return;
+                }
                 setSelectedLeaderId(lId);
                 setSelectedLeaderName(lName);
                 setSelectedLeaderEmail(lEmail || null);
@@ -412,7 +426,7 @@ export function Request() {
       </div>
 
       {/* Sanctuary Bar (Bottom Action Bar) */}
-      <div className="fixed bottom-0 left-0 w-full bg-background/90 backdrop-blur-md border-t border-primary/5 py-3 sm:py-4 px-4 sm:px-6 z-40 flex justify-center pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="fixed bottom-0 left-0 w-full bg-background/90 backdrop-blur-md border-t border-outline py-3 sm:py-4 px-4 sm:px-6 z-40 flex justify-center pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className={`w-full flex justify-between items-center gap-3 transition-all duration-500 ${step === 5 ? 'max-w-4xl' : 'max-w-[600px]'}`}>
           {step > 1 ? (
             <button

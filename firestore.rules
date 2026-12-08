@@ -2,12 +2,21 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Global safety net: deny everything by default unless explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     function isAuthenticated() {
       return request.auth != null;
     }
 
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function getUserData(userId) {
@@ -23,22 +32,73 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isAuthenticated() && role() == 'admin';
+      return isAuthenticated() && (
+        role() == 'admin' ||
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'markeroladipo@gmail.com'
+        )
+      );
     }
 
-    function isLeaderStaff(leaderId) {
-      return getUserData(leaderId).role in ['leader', 'pastor', 'admin'];
+    function isAssignedConsultationParticipant(data) {
+      return isAuthenticated() && (
+        data.memberId == request.auth.uid ||
+        data.leaderId == request.auth.uid ||
+        data.pastorId == request.auth.uid ||
+        data.assignedPastorId == request.auth.uid
+      );
     }
 
     function meetingFieldsUnchanged() {
-      return
-        request.resource.data.get('meetUrl', null) == resource.data.get('meetUrl', null) &&
-        request.resource.data.get('calendarEventId', null) == resource.data.get('calendarEventId', null) &&
-        request.resource.data.get('meetingHostId', null) == resource.data.get('meetingHostId', null) &&
-        request.resource.data.get('meetingHostEmail', null) == resource.data.get('meetingHostEmail', null);
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'meetUrl',
+        'googleMeetUrl',
+        'hostMeetingLink',
+        'meetingLink',
+        'calendarEventId',
+        'googleEventId',
+        'eventId',
+        'meetingHostId',
+        'meetingHostEmail',
+        'organizerEmail',
+        'meetingOrganizerType',
+        'meetingCoHostAssigned',
+        'meetingSpaceAccessType',
+        'meetingLinkStatus',
+        'meetingCreatedAt',
+        'meeting',
+        '_meetingLease'
+      ]);
     }
 
-    // Private Google OAuth records must never be readable or writable by browser clients
+    function noInjectedMeetingFields() {
+      return !request.resource.data.keys().hasAny([
+        'meetUrl',
+        'googleMeetUrl',
+        'hostMeetingLink',
+        'meetingLink',
+        'calendarEventId',
+        'googleEventId',
+        'eventId',
+        'meetingHostId',
+        'meetingHostEmail',
+        'organizerEmail',
+        'meetingOrganizerType',
+        'meetingCoHostAssigned',
+        'meetingSpaceAccessType',
+        'meetingLinkStatus',
+        'meetingCreatedAt',
+        'meeting',
+        '_meetingLease'
+      ]);
+    }
+
+    // Backend-only OAuth & meeting room collections: never readable or writable by browser clients
+    match /leaderGoogleAuth/{uid} {
+      allow read, write: if false;
+    }
+
     match /_privateGoogleOAuth/{uid} {
       allow read, write: if false;
     }
@@ -47,97 +107,148 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Users collection: users cannot promote their own role
+    match /pastoralMeetingRooms/{roomId} {
+      allow read, write: if false;
+    }
+
+    // Users collection: restrict PII reads to owner/admins plus public staff directory for leaders/pastors
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isOwner(userId) && request.resource.data.role == 'member';
-      allow update: if (isAdmin()) || (
-        isOwner(userId) && 
-        request.resource.data.role == resource.data.role &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'role', 'leaderType', 'pendingRoleApproval', 'roleApprovedAt'
-        ])
+      allow read: if isValidId(userId) && isAuthenticated() && (
+        isOwner(userId) ||
+        resource.data.role in ['leader', 'pastor'] ||
+        isAdmin()
       );
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.role == 'member' &&
+        !request.resource.data.keys().hasAny(['roleApprovedAt']);
+
+      allow update: if isValidId(userId) && isAuthenticated() && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.uid == resource.data.uid &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'role', 'leaderType', 'pendingRoleApproval', 'roleApprovedAt', 'uid'
+          ])
+        )
+      );
+
       allow delete: if isAdmin();
     }
 
     // Consultations collection
     match /consultations/{consultationId} {
-      allow read: if isAuthenticated() && (
-        resource.data.memberId == request.auth.uid ||
-        resource.data.leaderId == request.auth.uid ||
-        resource.data.pastorId == request.auth.uid ||
-        isAdmin()
+      allow read: if isValidId(consultationId) && (
+        isAssignedConsultationParticipant(resource.data) || isAdmin()
       );
 
-      allow create: if isAuthenticated() &&
+      allow create: if isValidId(consultationId) &&
+        isAuthenticated() &&
         request.resource.data.memberId == request.auth.uid &&
-        !request.resource.data.keys().hasAny([
-          'meetUrl', 'calendarEventId', 'meetingHostId', 'meetingHostEmail'
-        ]);
+        noInjectedMeetingFields();
 
-      allow update: if isAuthenticated() && meetingFieldsUnchanged() && (
-        // Update by member
+      allow update: if isValidId(consultationId) &&
+        isAuthenticated() &&
+        meetingFieldsUnchanged() &&
+        !(resource.data.status in ['completed', 'cancelled']) &&
         (
-          resource.data.memberId == request.auth.uid &&
-          (resource.data.status in ['submitted', 'under_review', 'scheduled'])
-        ) ||
-        // Update by assigned leader or admin
-        (
-          resource.data.leaderId == request.auth.uid ||
-          resource.data.pastorId == request.auth.uid ||
-          isAdmin()
-        )
-      );
+          isAdmin() ||
+          (
+            resource.data.memberId == request.auth.uid &&
+            request.resource.data.memberId == resource.data.memberId &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'reason', 'updatedAt', 'status', 'isLocked', 'journeyTimeline'
+            ]) &&
+            (
+              !('status' in request.resource.data.diff(resource.data).affectedKeys()) ||
+              (resource.data.status == 'draft' && request.resource.data.status in ['submitted', 'under_review', 'scheduled'])
+            )
+          ) ||
+          (
+            (
+              resource.data.leaderId == request.auth.uid ||
+              resource.data.pastorId == request.auth.uid ||
+              resource.data.assignedPastorId == request.auth.uid
+            ) &&
+            request.resource.data.memberId == resource.data.memberId &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'journeyTimeline', 'updatedAt', 'completedAt', 'meetingLocation'
+            ])
+          )
+        );
 
       allow delete: if isAdmin();
 
-      // Subcollection: notes
+      // Subcollection: consultation notes
       match /notes/{noteId} {
-        allow read, create: if isAuthenticated() && (
-          get(/databases/$(database)/documents/consultations/$(consultationId)).data.memberId == request.auth.uid ||
-          get(/databases/$(database)/documents/consultations/$(consultationId)).data.leaderId == request.auth.uid ||
-          get(/databases/$(database)/documents/consultations/$(consultationId)).data.pastorId == request.auth.uid ||
+        allow read: if isValidId(consultationId) && isValidId(noteId) && (
+          isAssignedConsultationParticipant(get(/databases/$(database)/documents/consultations/$(consultationId)).data) ||
           isAdmin()
         );
+
+        allow create: if isValidId(consultationId) && isValidId(noteId) &&
+          isAuthenticated() &&
+          request.resource.data.authorId == request.auth.uid &&
+          request.resource.data.content is string &&
+          request.resource.data.content.size() > 0 &&
+          request.resource.data.content.size() <= 4000 &&
+          (
+            isAssignedConsultationParticipant(get(/databases/$(database)/documents/consultations/$(consultationId)).data) ||
+            isAdmin()
+          );
+
         allow update, delete: if isAdmin();
       }
     }
 
-    // Appointments collection (alias)
+    // Appointments collection (legacy alias)
     match /appointments/{appointmentId} {
-      allow read: if isAuthenticated() && (
-        resource.data.memberId == request.auth.uid ||
-        resource.data.pastorId == request.auth.uid ||
-        resource.data.leaderId == request.auth.uid ||
-        isAdmin()
+      allow read: if isValidId(appointmentId) && (
+        isAssignedConsultationParticipant(resource.data) || isAdmin()
       );
 
-      allow create: if isAuthenticated() &&
+      allow create: if isValidId(appointmentId) &&
+        isAuthenticated() &&
         request.resource.data.memberId == request.auth.uid &&
-        !request.resource.data.keys().hasAny([
-          'meetUrl', 'calendarEventId', 'meetingHostId', 'meetingHostEmail'
-        ]);
+        noInjectedMeetingFields();
 
-      allow update: if isAuthenticated() && meetingFieldsUnchanged() && (
-        resource.data.memberId == request.auth.uid ||
-        resource.data.pastorId == request.auth.uid ||
-        resource.data.leaderId == request.auth.uid ||
-        isAdmin()
-      );
+      allow update: if isValidId(appointmentId) &&
+        isAuthenticated() &&
+        meetingFieldsUnchanged() &&
+        !(resource.data.status in ['completed', 'cancelled']) &&
+        (
+          isAdmin() ||
+          (
+            isAssignedConsultationParticipant(resource.data) &&
+            request.resource.data.memberId == resource.data.memberId &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'reason', 'updatedAt', 'status', 'journeyTimeline'
+            ])
+          )
+        );
 
       allow delete: if isAdmin();
     }
 
     // Availability collection
     match /availability/{leaderId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && (request.auth.uid == leaderId || isAdmin());
+      allow read: if isValidId(leaderId) && isAuthenticated();
+      allow write: if isValidId(leaderId) && isAuthenticated() && (request.auth.uid == leaderId || isAdmin());
+    }
+
+    // Atomic slot locks (non-PII reservation ledger managed exclusively by backend transactions)
+    match /bookedSlots/{slotDocId} {
+      allow read: if isValidId(slotDocId) && isAuthenticated();
+      allow write: if false;
     }
 
     // Audit logs
     match /audit_logs/{logId} {
-      allow create: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin();
       allow read, update, delete: if false;
     }
   }

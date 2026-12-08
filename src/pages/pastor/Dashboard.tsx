@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Calendar, MessageSquare, Users, Edit3, Loader2, Video } from 'lucide-react';
 import { useAuth } from '../../lib/AuthContext';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { db, Consultation } from '../../lib/firebase';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import JoinSessionButton from '../../components/JoinSessionButton';
@@ -11,6 +11,7 @@ import { getInitials, formatDateTime, tertiaryLinkClass } from '../../lib/canoni
 import { StatusBadge } from '../../components/StatusBadge';
 import { QuoteInline } from '../../components/Quotes';
 import { useToast } from '../../components/ui/ToastProvider';
+import { getPastorGoogleCalendarStatus, provisionPendingConsultations } from '../../lib/googleMeetClient';
 
 export function PastorDashboard() {
   const { user } = useAuth();
@@ -19,6 +20,7 @@ export function PastorDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pastorNote, setPastorNote] = useState('');
+  const autoSyncedIdsRef = useRef<string>('');
 
   useEffect(() => {
     if (!user) return;
@@ -53,6 +55,38 @@ export function PastorDashboard() {
     return () => unsubscribe();
   }, [user]);
 
+  // Automatically generate & save Google Meet links in Firebase for any pending sessions
+  useEffect(() => {
+    if (!user || loading) return;
+    const pendingMeetIds = consultations
+      .filter((c) => {
+        if (c.meetingMethod === 'in_person' || c.meetingMethod === 'zoom') return false;
+        const url = c.meetUrl || c.googleMeetUrl || c.meetingLink || (c as any).meeting?.url;
+        return !url;
+      })
+      .map((c) => c.id)
+      .sort()
+      .join(',');
+
+    if (!pendingMeetIds || autoSyncedIdsRef.current === pendingMeetIds) return;
+    autoSyncedIdsRef.current = pendingMeetIds;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const oauthStatus = await getPastorGoogleCalendarStatus();
+        if (cancelled || !oauthStatus.connected) return;
+        await provisionPendingConsultations();
+      } catch {
+        // Silent background attempt; pastor can still connect in Settings if needed
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, loading, consultations]);
+
   return (
     <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-10 md:py-16 pb-32">
       <div className="mb-12">
@@ -70,7 +104,7 @@ export function PastorDashboard() {
           aria-labelledby="active-consultations-heading"
           className="lg:col-span-2 min-w-0 bg-surface rounded-xl p-5 sm:p-8 halo-border flex flex-col min-h-[360px]"
         >
-          <div className="mb-6 sm:mb-8 flex flex-col gap-3 border-b border-primary/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mb-6 sm:mb-8 flex flex-col gap-3 border-b border-outline pb-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3 text-primary">
               <MessageSquare size={20} className="shrink-0 text-primary-muted" aria-hidden="true" />
               <h2 id="active-consultations-heading" className="min-w-0 break-words font-serif text-xl sm:text-2xl text-primary">
@@ -107,7 +141,7 @@ export function PastorDashboard() {
               <p className="font-sans text-base text-red-700">We couldn't load your consultations. Please refresh and try again.</p>
             </div>
           ) : consultations.length === 0 ? (
-            <div className="border border-dashed border-[#e2dcce] bg-[#faf8f3] rounded-xl p-8 text-center flex flex-col items-center justify-center my-auto">
+            <div className="border border-dashed border-outline bg-background rounded-xl p-8 text-center flex flex-col items-center justify-center my-auto">
               <p className="font-serif text-lg text-primary mb-2">No active consultations currently scheduled.</p>
               <p className="font-sans text-sm text-primary-subtle max-w-sm">When congregants request guidance, upcoming sessions will appear here.</p>
             </div>
@@ -119,7 +153,7 @@ export function PastorDashboard() {
                   className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-4 rounded-xl px-3 py-4 transition-colors hover:bg-primary/[0.02] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center"
                 >
                   {/* Column 1: avatar (fixed width) */}
-                  <div aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-primary/10 bg-surface-dim text-sm font-semibold uppercase text-primary shadow-sm">
+                  <div aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-outline bg-surface-dim text-sm font-semibold uppercase text-primary shadow-sm">
                     {getInitials(c.memberName)}
                   </div>
 
@@ -132,7 +166,7 @@ export function PastorDashboard() {
                       <span className={`px-2 py-0.5 rounded text-xs shrink-0 whitespace-nowrap font-bold uppercase tracking-wider ${
                         c.urgency === 'high' ? 'bg-red-50 text-red-700 border border-red-200/50' :
                         c.urgency === 'medium' ? 'bg-yellow-50 text-yellow-700 border border-yellow-200/50' :
-                        'bg-surface-dim text-primary-muted border border-primary/10'
+                        'bg-surface-dim text-primary-muted border border-outline'
                       }`}>
                         {c.urgency || 'Normal'}
                       </span>
@@ -146,19 +180,20 @@ export function PastorDashboard() {
 
                   {/* Column 3: actions (right-aligned; sits under the content on mobile) */}
                   <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-3 sm:min-w-[12rem] sm:justify-end">
-                    {c.meetingMethod !== 'in_person' && c.status === 'scheduled' && (
+                    {c.meetingMethod !== 'in_person' && (c.status === 'scheduled' || c.status === 'confirmed') && (
                       <JoinSessionButton
                         consultationId={c.id}
-                        initialMeetingLink={c.meetingLink}
+                        initialMeetingLink={c.hostMeetingLink || c.googleMeetUrl || c.meetUrl || c.meetingLink || (c as any).meeting?.url}
                         buttonText="Join"
                         loadingText="Joining..."
+                        role="pastor"
                         icon={<Video size={13} />}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1c202e] px-3 py-2 font-sans text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#1c202e]/90 disabled:opacity-50 sm:flex-none cursor-pointer"
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 py-2 font-sans text-xs font-semibold text-primary-fg shadow-sm transition-all hover:bg-primary/90 disabled:opacity-50 sm:flex-none cursor-pointer"
                       />
                     )}
                     <Link
                       to={`/pastor/request/${c.id}`}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center whitespace-nowrap rounded-lg border border-primary/10 bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary transition-all hover:bg-primary/5 sm:flex-none cursor-pointer"
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center whitespace-nowrap rounded-lg border border-outline bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary transition-all hover:bg-surface-dim/60 sm:flex-none cursor-pointer"
                     >
                       View Detail
                     </Link>
@@ -190,7 +225,7 @@ export function PastorDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-sans text-primary-muted pt-4 border-t border-primary/5">
+            <div className="flex items-center gap-2 text-xs font-sans text-primary-muted pt-4 border-t border-outline">
               <Calendar size={14} className="shrink-0" />
               <span className="font-semibold">2 upcoming milestones this week</span>
             </div>
@@ -208,7 +243,7 @@ export function PastorDashboard() {
               aria-label="Personal pastoral reflections or prayer points"
               value={pastorNote}
               onChange={(e) => setPastorNote(e.target.value)}
-              className="w-full h-32 bg-background border border-primary/20 rounded-md p-4 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none mb-4"
+              className="w-full h-32 bg-background border border-control/60 rounded-md p-4 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none mb-4"
               placeholder="Personal pastoral reflections or prayer points..."
             ></textarea>
             <div className="mt-auto flex justify-end">
@@ -235,12 +270,12 @@ export function PastorDashboard() {
       
       {/* Spiritual Vitality */}
       <div>
-        <h2 className="font-serif text-2xl text-primary mb-8 border-b border-primary/10 pb-4">Spiritual Vitality</h2>
+        <h2 className="font-serif text-2xl text-primary mb-8 border-b border-outline pb-4">Spiritual Vitality</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           
           {/* Sabbath Rhythm */}
           <div className="group cursor-pointer">
-            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative">
+            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative border border-outline/60">
               <img 
                 src={studyImg} 
                 alt="Quiet study space" 
@@ -248,9 +283,9 @@ export function PastorDashboard() {
                 height={257}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
               />
-              <div className="absolute inset-0 bg-primary/10 group-hover:bg-transparent transition-colors duration-500"></div>
+              <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-500"></div>
               <div className="absolute bottom-4 left-4">
-                <span className="bg-white/95 backdrop-blur-sm text-primary font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Protected Time</span>
+                <span className="bg-surface/95 backdrop-blur-sm text-primary border border-outline/80 shadow-sm font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Protected Time</span>
               </div>
             </div>
             <h3 className="font-serif text-xl text-primary mb-2">Sabbath Rhythm</h3>
@@ -259,7 +294,7 @@ export function PastorDashboard() {
 
           {/* Elders Retreat */}
           <div className="group cursor-pointer">
-            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative">
+            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative border border-outline/60">
               <img 
                 src={pewsImg} 
                 alt="Empty church pews" 
@@ -267,9 +302,9 @@ export function PastorDashboard() {
                 height={257}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
               />
-              <div className="absolute inset-0 bg-primary/20 group-hover:bg-primary/10 transition-colors duration-500"></div>
+              <div className="absolute inset-0 bg-black/15 group-hover:bg-black/5 transition-colors duration-500"></div>
               <div className="absolute bottom-4 left-4">
-                <span className="bg-white/95 backdrop-blur-sm text-primary font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Upcoming</span>
+                <span className="bg-surface/95 backdrop-blur-sm text-primary border border-outline/80 shadow-sm font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Upcoming</span>
               </div>
             </div>
             <h3 className="font-serif text-xl text-primary mb-2">Elders Retreat 2026</h3>

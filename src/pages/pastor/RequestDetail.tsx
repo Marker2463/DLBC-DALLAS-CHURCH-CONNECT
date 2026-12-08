@@ -1,5 +1,5 @@
 import { useParams, useNavigate } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { 
   Check, 
   Video, 
@@ -9,7 +9,9 @@ import {
   ExternalLink,
   Copy,
   MapPin,
-  X
+  X,
+  Edit2,
+  Save
 } from 'lucide-react';
 import { useAuth } from '../../lib/AuthContext';
 import { db, Consultation } from '../../lib/firebase';
@@ -19,6 +21,12 @@ import JoinSessionButton from '../../components/JoinSessionButton';
 import { formatDateTime, getInitials, formatMeetingMethod } from '../../lib/canonical';
 import { CancelConsultationModal } from '../../components/CancelConsultationModal';
 import { useToast } from '../../components/ui/ToastProvider';
+import {
+  confirmConsultationMeeting,
+  connectPastorGoogleCalendar,
+  createConsultationMeeting,
+  getPastorGoogleCalendarStatus,
+} from '../../lib/googleMeetClient';
 
 // Shared Consultation Components
 import { 
@@ -43,9 +51,13 @@ export function PastorRequestDetail() {
 
   // Meeting finalization & confirmation state
   const [isSubmittingFinalize, setIsSubmittingFinalize] = useState(false);
+  const [needsMeetSetup, setNeedsMeetSetup] = useState(false);
 
-  // Meeting copy state
+  // Meeting copy & direct Firebase Meet link edit state
   const [copiedLink, setCopiedLink] = useState(false);
+  const [isEditingMeetLink, setIsEditingMeetLink] = useState(false);
+  const [meetLinkDraft, setMeetLinkDraft] = useState('');
+  const [isSavingMeetLink, setIsSavingMeetLink] = useState(false);
 
   useEffect(() => {
     const interval = setInterval(() => setNow(new Date()), 30000);
@@ -77,6 +89,48 @@ export function PastorRequestDetail() {
 
   const rawMeetingLink = consultation?.meetUrl || consultation?.googleMeetUrl || consultation?.meetingLink || (consultation as any)?.meeting?.url;
   const meetingLink = rawMeetingLink ? rawMeetingLink.trim() : null;
+  const autoProvisionedIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!id || !consultation || meetingLink) return;
+    const status = String(consultation.status || '').toLowerCase().trim();
+    if (status === 'cancelled' || status === 'canceled' || status === 'completed' || status === 'archived') return;
+    if (consultation.meetingMethod === 'in_person' || consultation.meetingMethod === 'zoom') return;
+    if (autoProvisionedIdRef.current === id) return;
+    autoProvisionedIdRef.current = id;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const oauthStatus = await getPastorGoogleCalendarStatus();
+        if (cancelled) return;
+        if (!oauthStatus.connected) {
+          setNeedsMeetSetup(true);
+          return;
+        }
+        setIsCreatingMeetLink(true);
+        await createConsultationMeeting(id, {
+          allowInteractiveAuth: false,
+          loginHint: user?.email,
+        });
+        if (!cancelled) {
+          setNeedsMeetSetup(false);
+        }
+      } catch (err: any) {
+        if (!cancelled && err?.status === 422 && err?.code === 'LEADER_GOOGLE_AUTH_REQUIRED') {
+          setNeedsMeetSetup(true);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsCreatingMeetLink(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, consultation, meetingLink, user?.email]);
 
   const scheduledTimeIso = consultation?.scheduledStart || consultation?.selectedTime;
   const joinState = calculateJoinState(
@@ -88,8 +142,10 @@ export function PastorRequestDetail() {
     BUFFER_MINUTES_BEFORE_START
   );
 
+  const [isCreatingMeetLink, setIsCreatingMeetLink] = useState(false);
+
   /**
-   * Finalize & Confirm Consultation on the server (generates Meet link via src/server/meet.ts)
+   * Finalize & Confirm Consultation on the server (generates Meet link via assigned pastor's Google account)
    */
   const handleFinalizeMeeting = async () => {
     if (!consultation || !id) return;
@@ -100,33 +156,112 @@ export function PastorRequestDetail() {
       if (!currentUser) {
         throw new Error('Please sign in again before confirming.');
       }
-      const idToken = await currentUser.getIdToken();
 
-      const res = await fetch('/api/consultations/confirm', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ consultationId: id }),
+      await confirmConsultationMeeting(id, {
+        allowInteractiveAuth: true,
+        loginHint: user?.email,
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || data.message || 'Failed to confirm consultation.');
-      }
-
+      setNeedsMeetSetup(false);
       showToast({
         variant: 'success',
         title: 'Appointment Confirmed',
-        message: 'The consultation has been finalized and scheduled.',
+        message: 'The consultation is scheduled and the Google Meet link is saved in Firebase.',
       });
     } catch (err: any) {
+      if (
+        err?.status === 422 &&
+        (err?.code === 'LEADER_GOOGLE_AUTH_REQUIRED' ||
+          err?.code === 'MEET_LINK_REQUIRED' ||
+          err?.code === 'MEET_CONFIGURATION_ERROR')
+      ) {
+        setNeedsMeetSetup(true);
+        showToast({
+          variant: 'warning',
+          title: 'Google Account Connection Required',
+          message:
+            err?.message ||
+            'Please authorize your Google Calendar account to generate the Google Meet session.',
+        });
+        return;
+      }
       console.error("Failed to finalize meeting:", err);
       showToast({
         variant: 'error',
         title: 'Confirmation Failed',
         message: err?.message || 'Failed to confirm appointment. Please try again.',
+      });
+    } finally {
+      setIsSubmittingFinalize(false);
+    }
+  };
+
+  const handleCreateMeetLink = async () => {
+    if (!id) return;
+    setIsCreatingMeetLink(true);
+    try {
+      await createConsultationMeeting(id, {
+        allowInteractiveAuth: true,
+        loginHint: user?.email,
+      });
+      setNeedsMeetSetup(false);
+      setIsEditingMeetLink(false);
+      showToast({
+        variant: 'success',
+        title: 'Google Meet Room Created',
+        message: 'Created on your primary Google Calendar and saved to Firebase.',
+      });
+    } catch (err: any) {
+      if (err?.status === 422 && err?.code === 'LEADER_GOOGLE_AUTH_REQUIRED') {
+        setNeedsMeetSetup(true);
+        showToast({
+          variant: 'warning',
+          title: 'Connect Google Calendar',
+          message:
+            err?.message ||
+            'Please connect or reconnect your Google account to create this meeting.',
+          action: {
+            label: 'Connect Google',
+            onClick: () => {
+              void handleConnectGoogleAccount();
+            },
+          },
+        });
+      } else {
+        showToast({
+          variant: 'error',
+          title: 'Meeting Creation Failed',
+          message: err?.message || 'Unable to create the Google Meet room.',
+        });
+      }
+    } finally {
+      setIsCreatingMeetLink(false);
+    }
+  };
+
+  const handleConnectGoogleAccount = async () => {
+    setIsSubmittingFinalize(true);
+    try {
+      const mode = await connectPastorGoogleCalendar(user?.email);
+      if (mode === 'popup') {
+        setNeedsMeetSetup(false);
+        if (id && !meetingLink) {
+          await createConsultationMeeting(id, {
+            allowInteractiveAuth: false,
+            loginHint: user?.email,
+          });
+        }
+        showToast({
+          variant: 'success',
+          title: 'Google Calendar Connected',
+          message: 'Your Google Meet link has been generated and saved to Firebase.',
+        });
+      }
+    } catch (err: any) {
+      showToast({
+        variant: 'error',
+        title: 'Google Authorization Failed',
+        message: err?.message || 'Unable to open Google Calendar authorization.',
       });
     } finally {
       setIsSubmittingFinalize(false);
@@ -168,9 +303,17 @@ export function PastorRequestDetail() {
     if (!consultation || !id) return;
     setIsSubmittingFinalize(true);
     try {
+      const currentUser = firebaseUser;
+      if (!currentUser) {
+        throw new Error('Please sign in again before cancelling.');
+      }
+      const idToken = await currentUser.getIdToken();
       const res = await fetch('/api/consultations/cancel', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           consultationId: id,
           cancelledBy: 'leader',
@@ -194,6 +337,50 @@ export function PastorRequestDetail() {
     }
   };
 
+  const handleSaveDirectMeetLink = async (): Promise<boolean> => {
+    if (!id || !meetLinkDraft.trim()) return false;
+    setIsSavingMeetLink(true);
+    try {
+      const currentUser = firebaseUser;
+      if (!currentUser) {
+        throw new Error('Please sign in again before saving.');
+      }
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch('/api/consultations/meeting-link', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          consultationId: id,
+          meetUrl: meetLinkDraft.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Unable to save Google Meet link.');
+      }
+      setIsEditingMeetLink(false);
+      setMeetLinkDraft('');
+      showToast({
+        variant: 'success',
+        title: 'Google Meet Link Saved',
+        message: 'Stored in Firebase. Both you and the member can now join securely.',
+      });
+      return true;
+    } catch (err: any) {
+      showToast({
+        variant: 'error',
+        title: 'Save Failed',
+        message: err?.message || 'Unable to save Google Meet link.',
+      });
+      return false;
+    } finally {
+      setIsSavingMeetLink(false);
+    }
+  };
+
   const handleCopyLink = () => {
     if (!meetingLink) return;
     navigator.clipboard.writeText(meetingLink);
@@ -201,7 +388,10 @@ export function PastorRequestDetail() {
     showToast({
       variant: 'success',
       title: 'Link Copied',
-      message: 'Google Meet URL copied to clipboard.',
+      message:
+        consultation?.meetingMethod === 'zoom'
+          ? 'Zoom Breakout Room URL copied to clipboard.'
+          : 'Google Meet URL copied to clipboard.',
       duration: 3000,
     });
     setTimeout(() => setCopiedLink(false), 2500);
@@ -232,7 +422,10 @@ export function PastorRequestDetail() {
     );
   }
 
-  const isConfirmed = consultation.status === 'scheduled' || consultation.status === 'completed';
+  const isConfirmed =
+    consultation.status === 'scheduled' ||
+    consultation.status === 'confirmed' ||
+    consultation.status === 'completed';
   const googleCalUrl = generateGoogleCalendarUrl(consultation);
 
   // 1. Page Header (shared component)
@@ -292,7 +485,7 @@ export function PastorRequestDetail() {
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
               <button
                 type="button"
-                onClick={handleFinalizeMeeting}
+                onClick={() => handleFinalizeMeeting()}
                 disabled={isSubmittingFinalize}
                 className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white text-[#1c202e] hover:bg-white/90 font-sans text-sm font-bold px-6 py-3 rounded-xl transition-all shadow-md active-sink cursor-pointer disabled:opacity-50"
               >
@@ -318,6 +511,59 @@ export function PastorRequestDetail() {
                 <span>Cancel Request</span>
               </button>
             </div>
+
+            {needsMeetSetup && consultation.meetingMethod !== 'in_person' && consultation.meetingMethod !== 'zoom' && (
+              <div className="mt-5 p-4 rounded-xl bg-white/10 border border-white/20 space-y-3">
+                <p className="font-sans text-xs text-stone-200 leading-relaxed">
+                  Your individual Google Calendar account must be connected to create the Google Meet room and invite the member, or you can paste a Google Meet link directly below:
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleConnectGoogleAccount}
+                    disabled={isSubmittingFinalize}
+                    className="min-h-[42px] px-4 py-2 bg-white text-[#1c202e] hover:bg-white/90 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    <CalendarIcon size={14} />
+                    <span>Connect Google Calendar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings')}
+                    className="min-h-[42px] px-4 py-2 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer shrink-0"
+                  >
+                    Open Settings
+                  </button>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-white/10">
+                  <label htmlFor="preconfirm-meet-link-input" className="sr-only">
+                    Google Meet URL
+                  </label>
+                  <input
+                    id="preconfirm-meet-link-input"
+                    type="url"
+                    value={meetLinkDraft}
+                    onChange={(e) => setMeetLinkDraft(e.target.value)}
+                    placeholder="https://meet.google.com/abc-defg-hij"
+                    className="flex-1 min-h-[42px] bg-black/30 border border-white/20 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-white/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const saved = await handleSaveDirectMeetLink();
+                      if (saved) {
+                        await handleFinalizeMeeting();
+                      }
+                    }}
+                    disabled={isSavingMeetLink || isSubmittingFinalize || !meetLinkDraft.trim()}
+                    className="min-h-[42px] px-4 py-2 bg-white/90 text-[#1c202e] hover:bg-white rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    <Save size={14} />
+                    <span>Save Link &amp; Confirm</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -369,24 +615,96 @@ export function PastorRequestDetail() {
                   </div>
                 </div>
               ) : (
-                <div>
-                  <span className="block text-xs uppercase tracking-wider text-stone-300 font-semibold mb-2">
-                    Official Google Meet Link
-                  </span>
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <div className="bg-black/30 px-3.5 py-2.5 rounded-lg border border-white/10 text-white font-mono text-xs sm:text-sm select-all flex-grow min-w-0 truncate">
-                      {meetingLink || 'Meeting link will be activated once scheduled'}
+                <div className="space-y-4">
+                  {consultation.meetingMethod === 'zoom' && consultation.zoomBreakoutRoom && (
+                    <div className="bg-white/10 rounded-lg px-4 py-3 border border-white/15 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="block text-xs uppercase tracking-wider text-stone-300 font-semibold">
+                          Assigned Breakout Room
+                        </span>
+                        <span className="font-sans text-sm font-semibold text-white break-words">
+                          {consultation.zoomBreakoutRoom.roomName}
+                        </span>
+                      </div>
+                      <span className="font-mono text-xs text-stone-200 shrink-0">
+                        Room #{consultation.zoomBreakoutRoom.roomNumber} · ID {consultation.zoomBreakoutRoom.meetingId || '2300538162'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="block text-xs uppercase tracking-wider text-stone-300 font-semibold">
+                        {consultation.meetingMethod === 'zoom'
+                          ? 'Official Zoom Breakout Room Link'
+                          : 'Official Google Meet Link'}
+                      </span>
+                      {consultation.meetingMethod !== 'zoom' && consultation.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMeetLinkDraft(meetingLink || '');
+                            setIsEditingMeetLink((prev) => !prev);
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-stone-200 hover:text-white underline underline-offset-4 cursor-pointer"
+                        >
+                          <Edit2 size={12} />
+                          <span>{isEditingMeetLink ? 'Cancel' : (meetingLink ? 'Update Link' : 'Set Meet Link')}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <div className="bg-black/30 px-3.5 py-2.5 rounded-lg border border-white/10 text-white font-mono text-xs sm:text-sm select-all flex-grow min-w-0 truncate">
+                        {meetingLink || 'No Google Meet link saved yet — click Create Google Meet Link to generate via Google API'}
+                      </div>
+
+                      {!meetingLink && consultation.meetingMethod !== 'zoom' && consultation.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={handleCreateMeetLink}
+                          disabled={isCreatingMeetLink}
+                          className="min-h-[44px] w-full sm:w-auto px-3.5 py-2 bg-white text-[#1c202e] hover:bg-white/90 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          {isCreatingMeetLink ? <Loader2 size={14} className="animate-spin" /> : <Video size={14} />}
+                          <span>{isCreatingMeetLink ? 'Generating...' : 'Create Google Meet Link'}</span>
+                        </button>
+                      )}
+
+                      {meetingLink && (
+                        <button
+                          type="button"
+                          onClick={handleCopyLink}
+                          className="min-h-[44px] w-full sm:w-auto px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-white/15 shrink-0"
+                        >
+                          {copiedLink ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                          <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+                        </button>
+                      )}
                     </div>
 
-                    {meetingLink && (
-                      <button
-                        type="button"
-                        onClick={handleCopyLink}
-                        className="min-h-[44px] w-full sm:w-auto px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-white/15 shrink-0"
-                      >
-                        {copiedLink ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                        <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
-                      </button>
+                    {consultation.meetingMethod !== 'zoom' && isEditingMeetLink && consultation.status !== 'cancelled' && (
+                      <div className="mt-3 flex flex-col sm:flex-row gap-2.5">
+                        <label htmlFor="consultation-meet-link-input" className="sr-only">
+                          Google Meet URL for this consultation
+                        </label>
+                        <input
+                          id="consultation-meet-link-input"
+                          type="url"
+                          value={meetLinkDraft}
+                          onChange={(e) => setMeetLinkDraft(e.target.value)}
+                          placeholder="https://meet.google.com/abc-defg-hij"
+                          className="flex-1 min-h-[42px] bg-black/30 border border-white/20 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-white/50"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveDirectMeetLink}
+                          disabled={isSavingMeetLink || !meetLinkDraft.trim()}
+                          className="min-h-[42px] px-4 py-2 bg-white text-[#1c202e] hover:bg-white/90 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          {isSavingMeetLink ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                          <span>{isSavingMeetLink ? 'Saving...' : 'Save to Firebase'}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -398,7 +716,11 @@ export function PastorRequestDetail() {
                   <JoinSessionButton
                     consultationId={consultation.id}
                     initialMeetingLink={meetingLink}
-                    buttonText="Start & Host Meeting"
+                    buttonText={
+                      consultation.meetingMethod === 'zoom'
+                        ? 'Start & Open Zoom Breakout'
+                        : 'Start & Host Meeting'
+                    }
                     loadingText="Connecting..."
                     role="pastor"
                     icon={<Video size={16} />}
@@ -470,7 +792,7 @@ export function PastorRequestDetail() {
         {!isConfirmed && consultation.status !== 'cancelled' && (
           <button
             type="button"
-            onClick={handleFinalizeMeeting}
+            onClick={() => handleFinalizeMeeting()}
             disabled={isSubmittingFinalize}
             className="w-full min-h-[44px] bg-[#1c202e] hover:bg-[#1c202e]/90 text-white py-3 px-4 rounded-lg font-sans text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-sm active-sink cursor-pointer disabled:opacity-50"
           >

@@ -18,7 +18,7 @@ export function FormatChip({ method, className }: FormatChipProps) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded bg-[#faf8f5] border border-primary/10 text-primary whitespace-nowrap text-xs font-medium ${
+      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded bg-background border border-outline text-primary whitespace-nowrap text-xs font-medium ${
         className || ''
       }`}
     >

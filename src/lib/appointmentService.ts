@@ -5,8 +5,8 @@ import { isSyntheticMeetUrl } from './meetUrlUtils';
 export { isSyntheticMeetUrl };
 
 /**
- * Resolves or retrieves the canonical consultation Google Meet meeting URL.
- * Uses the backend's pastor-owned OAuth calendar provider.
+ * Resolves or retrieves the canonical consultation Google Meet meeting URL
+ * strictly via the authenticated backend endpoint.
  */
 export async function getOrInitializeMeetUrl(
   appointmentId: string
@@ -15,26 +15,11 @@ export async function getOrInitializeMeetUrl(
     throw new Error('Appointment ID is required to resolve meeting link.');
   }
 
-  // 1. Read-first check
-  try {
-    const consultationRef = doc(db, 'consultations', appointmentId);
-    const snap = await getDoc(consultationRef);
-    if (snap.exists()) {
-      const data = snap.data();
-      const existing = data.meetUrl || data.googleMeetUrl || data.meetingLink;
-      if (existing && typeof existing === 'string' && existing.trim().length > 0 && !isSyntheticMeetUrl(existing, appointmentId)) {
-        return existing.trim();
-      }
-    }
-  } catch {
-    // Non-fatal, proceed to canonical endpoint
-  }
-
-  // 2. Backend lookup via /api/consultations/join
   const currentUser = auth.currentUser;
   if (!currentUser) {
     throw new Error('Sign in before joining a consultation session.');
   }
+
   const idToken = await currentUser.getIdToken();
   const res = await fetch('/api/consultations/join', {
     method: 'POST',
@@ -44,11 +29,12 @@ export async function getOrInitializeMeetUrl(
     },
     body: JSON.stringify({ consultationId: appointmentId }),
   });
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.meetUrl) {
     throw new Error(data?.error || data?.message || 'Unable to retrieve meeting link.');
   }
-  return data.meetUrl;
+  return String(data.meetUrl).trim();
 }
 
 /**

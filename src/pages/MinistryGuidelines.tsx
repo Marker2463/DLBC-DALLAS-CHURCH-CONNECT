@@ -35,7 +35,7 @@ export function MinistryGuidelines() {
           The pastoral counselor must maintain a posture of absolute integrity. Our ethical mandate demands that counselors recognize the power dynamics inherent in the relationship and guard rigorously against any exploitation of the counselee.
         </p>
         
-        <div className="bg-white border border-primary/10 rounded-xl p-5 sm:p-8 shadow-sm w-full">
+        <div className="bg-surface border border-outline rounded-xl p-5 sm:p-8 shadow-sm w-full">
           <div className="flex items-center gap-3 mb-6">
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-muted">
               <path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8" />

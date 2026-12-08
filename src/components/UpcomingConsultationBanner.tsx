@@ -101,7 +101,12 @@ export function UpcomingConsultationBanner({
           {activeSession.meetingMethod !== 'in_person' && (
             <JoinSessionButton
               consultationId={activeSession.id}
-              initialMeetingLink={activeSession.meetingLink || activeSession.meetUrl || activeSession.googleMeetUrl}
+              initialMeetingLink={
+                (role === 'member'
+                  ? activeSession.googleMeetUrl || activeSession.meetUrl || activeSession.meetingLink
+                  : activeSession.hostMeetingLink || activeSession.googleMeetUrl || activeSession.meetUrl || activeSession.meetingLink) ||
+                (activeSession as any).meeting?.url
+              }
               buttonText={role === 'member' ? "Join Pastoral Session" : "Start & Host Meeting"}
               loadingText="Connecting..."
               role={role === 'member' ? "member" : "pastor"}

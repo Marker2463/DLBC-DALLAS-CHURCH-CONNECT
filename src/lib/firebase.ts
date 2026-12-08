@@ -13,7 +13,7 @@ const configuredAuthDomain =
     ? import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
     : undefined;
 
-const firebaseConfig = {
+export const firebaseConfig = {
   projectId: "dlbc-dallas-church-connect",
   appId: "1:571793135981:web:59ea0ffd2bc3915f5e6264",
   apiKey: "AIzaSyD_qDevRG_VtrBh1anEAWRVWgPLtlG9qhg",

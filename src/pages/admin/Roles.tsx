@@ -167,16 +167,16 @@ export function Roles() {
   }
 
   return (
-    <div className="bg-[#faf8f5] py-8 sm:py-12 px-4 sm:px-6">
+    <div className="bg-background py-8 sm:py-12 px-4 sm:px-6">
       <div className="max-w-7xl mx-auto flex flex-col gap-8">
         
         {/* Header Bar */}
         <header className="flex flex-col gap-2">
-          <p className="font-sans text-xs font-semibold text-[#1c202e]/60 uppercase tracking-[0.2em]">
+          <p className="font-sans text-xs font-semibold text-primary-muted uppercase tracking-[0.2em]">
             Administration / User Roles
           </p>
-          <h1 className="font-serif text-4xl text-[#1c202e]">Leadership Assignments</h1>
-          <p className="font-sans text-base text-[#1c202e]/70 max-w-2xl mt-2">
+          <h1 className="font-serif text-4xl text-primary">Leadership Assignments</h1>
+          <p className="font-sans text-base text-primary-muted max-w-2xl mt-2">
             Appoint stewards to guide the next generation and oversee the sanctuary. Each role carries the weight of spiritual responsibility and communal care.
           </p>
         </header>
@@ -198,12 +198,12 @@ export function Roles() {
                 placeholder="Name or Membership ID..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 bg-white border border-[#1c202e]/10 rounded-lg font-sans text-sm text-[#1c202e] placeholder:text-primary-muted focus:outline-none focus:ring-2 focus:ring-[#1c202e]/20 transition-all shadow-sm"
+                className="w-full pl-10 pr-4 py-3 bg-surface border border-outline rounded-lg font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:border-secondary transition-all shadow-sm"
               />
             </div>
             
-            <div className="bg-white border border-[#1c202e]/10 rounded-xl overflow-hidden shadow-sm flex flex-col max-h-[600px]">
-              <div className="px-4 py-3 border-b border-[#1c202e]/5 bg-gray-50/50">
+            <div className="bg-surface border border-outline rounded-xl overflow-hidden shadow-sm flex flex-col max-h-[600px]">
+              <div className="px-4 py-3 border-b border-outline bg-surface-dim/40">
                 <h2 className="font-sans text-xs font-semibold text-primary-muted uppercase tracking-wider">
                   Congregation
                 </h2>
@@ -219,23 +219,23 @@ export function Roles() {
                     <button
                       key={member.uid}
                       onClick={() => setSelectedUser(member)}
-                      className={`w-full text-left flex items-center gap-4 p-3 rounded-lg transition-all ${
+                      className={`w-full text-left flex items-center gap-4 p-3 rounded-lg transition-all cursor-pointer ${
                         selectedUser?.uid === member.uid
-                          ? 'bg-[#1c202e]/5 border border-[#1c202e]/20'
-                          : 'hover:bg-gray-50 border border-transparent'
+                          ? 'bg-surface-dim border border-control/50'
+                          : 'hover:bg-surface-dim/40 border border-transparent'
                       }`}
                     >
-                      <div className="w-10 h-10 rounded-full bg-[#1c202e]/10 flex items-center justify-center overflow-hidden flex-shrink-0">
+                      <div className="w-10 h-10 rounded-full bg-surface-dim border border-outline flex items-center justify-center overflow-hidden flex-shrink-0">
                         {member.photoURL ? (
                           <img src={member.photoURL} alt={member.displayName} className="w-full h-full object-cover" />
                         ) : (
-                          <span className="font-serif text-sm text-[#1c202e]">
+                          <span className="font-serif text-sm text-primary">
                             {member.displayName.charAt(0).toUpperCase()}
                           </span>
                         )}
                       </div>
                       <div className="flex flex-col min-w-0">
-                        <span className="font-serif text-base text-[#1c202e] truncate">
+                        <span className="font-serif text-base text-primary truncate">
                           {member.displayName}
                         </span>
                         <span className="font-sans text-xs text-primary-muted truncate">
@@ -253,37 +253,37 @@ export function Roles() {
           <div className="lg:col-span-8 flex flex-col gap-6">
             {selectedUser ? (
               <>
-                <div className="bg-white border border-[#1c202e]/10 rounded-xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#1c202e]/10 flex items-center justify-center overflow-hidden flex-shrink-0">
+                <div className="bg-surface border border-outline rounded-xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-surface-dim border border-outline flex items-center justify-center overflow-hidden flex-shrink-0">
                     {selectedUser.photoURL ? (
                       <img src={selectedUser.photoURL} alt={selectedUser.displayName} className="w-full h-full object-cover" />
                     ) : (
-                      <span className="font-serif text-2xl text-[#1c202e]">
+                      <span className="font-serif text-2xl text-primary">
                         {selectedUser.displayName.charAt(0).toUpperCase()}
                       </span>
                     )}
                   </div>
                   <div className="flex flex-col min-w-0">
-                    <h2 className="font-serif text-xl sm:text-2xl text-[#1c202e] break-words">
+                    <h2 className="font-serif text-xl sm:text-2xl text-primary break-words">
                       {selectedUser.displayName}
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs sm:text-sm font-sans text-primary-muted">
                       <span>
                         ID: {selectedUser.membershipId || `DLBC-${selectedUser.uid.substring(0, 6).toUpperCase()}`}
                       </span>
-                      <span className="hidden sm:inline text-[#1c202e]/30">•</span>
+                      <span className="hidden sm:inline text-primary-subtle">•</span>
                       <span>
                         Member Since: {selectedUser.memberSince ? new Date(selectedUser.memberSince).toLocaleDateString() : 'N/A'}
                       </span>
-                      <span className="hidden sm:inline text-[#1c202e]/30">•</span>
+                      <span className="hidden sm:inline text-primary-subtle">•</span>
                       <span className="capitalize">
-                        Current Role: <strong className="text-[#1c202e] font-semibold">{selectedUser.role}</strong>
+                        Current Role: <strong className="text-primary font-semibold">{selectedUser.role}</strong>
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="bg-white border border-[#1c202e]/10 rounded-xl shadow-sm p-6 flex flex-col gap-6">
+                <div className="bg-surface border border-outline rounded-xl shadow-sm p-6 flex flex-col gap-6">
                   <h3 className="font-sans text-sm font-semibold text-primary-muted uppercase tracking-wider mb-2">
                     Stewardship Designation
                   </h3>
@@ -293,21 +293,21 @@ export function Roles() {
                     <button
                       type="button"
                       onClick={() => setSelectedRole('youth')}
-                      className={`relative flex flex-col items-start p-5 rounded-xl border text-left transition-all ${
+                      className={`relative flex flex-col items-start p-5 rounded-xl border text-left transition-all cursor-pointer ${
                         selectedRole === 'youth'
-                          ? 'border-[#b93c3c] bg-white shadow-md ring-1 ring-[#b93c3c]'
-                          : 'border-[#1c202e]/10 bg-gray-50/30 hover:border-[#1c202e]/30'
+                          ? 'border-secondary bg-surface shadow-md ring-1 ring-secondary'
+                          : 'border-outline bg-background/60 hover:border-control'
                       }`}
                     >
                       <div className="flex items-center justify-between w-full mb-4">
-                        <div className={`p-2 rounded-lg ${selectedRole === 'youth' ? 'bg-[#b93c3c]/10 text-[#b93c3c]' : 'bg-[#1c202e]/5 text-primary-muted'}`}>
+                        <div className={`p-2 rounded-lg ${selectedRole === 'youth' ? 'bg-secondary/15 text-secondary' : 'bg-surface-dim text-primary-muted'}`}>
                           <Users size={24} />
                         </div>
-                        <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedRole === 'youth' ? 'border-[#b93c3c] bg-[#b93c3c]' : 'border-[#1c202e]/20'}`}>
+                        <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedRole === 'youth' ? 'border-secondary bg-secondary' : 'border-control/60'}`}>
                           {selectedRole === 'youth' && <div className="w-2 h-2 rounded-full bg-white" />}
                         </div>
                       </div>
-                      <h4 className="font-serif text-lg text-[#1c202e] mb-2">Youth Leader</h4>
+                      <h4 className="font-serif text-lg text-primary mb-2">Youth Leader</h4>
                       <p className="font-sans text-xs text-primary-muted leading-relaxed">
                         Guide the youth in their spiritual growth, organizing weekly fellowships and mentorship sessions that bridge the gap between ancient wisdom and modern living.
                       </p>
@@ -317,21 +317,21 @@ export function Roles() {
                     <button
                       type="button"
                       onClick={() => setSelectedRole('children')}
-                      className={`relative flex flex-col items-start p-5 rounded-xl border text-left transition-all ${
+                      className={`relative flex flex-col items-start p-5 rounded-xl border text-left transition-all cursor-pointer ${
                         selectedRole === 'children'
-                          ? 'border-[#b93c3c] bg-white shadow-md ring-1 ring-[#b93c3c]'
-                          : 'border-[#1c202e]/10 bg-gray-50/30 hover:border-[#1c202e]/30'
+                          ? 'border-secondary bg-surface shadow-md ring-1 ring-secondary'
+                          : 'border-outline bg-background/60 hover:border-control'
                       }`}
                     >
                       <div className="flex items-center justify-between w-full mb-4">
-                        <div className={`p-2 rounded-lg ${selectedRole === 'children' ? 'bg-[#b93c3c]/10 text-[#b93c3c]' : 'bg-[#1c202e]/5 text-primary-muted'}`}>
+                        <div className={`p-2 rounded-lg ${selectedRole === 'children' ? 'bg-secondary/15 text-secondary' : 'bg-surface-dim text-primary-muted'}`}>
                           <Baby size={24} />
                         </div>
-                        <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedRole === 'children' ? 'border-[#b93c3c] bg-[#b93c3c]' : 'border-[#1c202e]/20'}`}>
+                        <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedRole === 'children' ? 'border-secondary bg-secondary' : 'border-control/60'}`}>
                           {selectedRole === 'children' && <div className="w-2 h-2 rounded-full bg-white" />}
                         </div>
                       </div>
-                      <h4 className="font-serif text-lg text-[#1c202e] mb-2">Children Leader</h4>
+                      <h4 className="font-serif text-lg text-primary mb-2">Children Leader</h4>
                       <p className="font-sans text-xs text-primary-muted leading-relaxed">
                         Steward the little ones in the sanctuary, fostering an environment of joy and discovery through Bible stories, creative arts, and foundational teachings.
                       </p>
@@ -341,28 +341,28 @@ export function Roles() {
                     <button
                       type="button"
                       onClick={() => setSelectedRole('pastoral')}
-                      className={`relative flex flex-col items-start p-5 rounded-xl border text-left transition-all ${
+                      className={`relative flex flex-col items-start p-5 rounded-xl border text-left transition-all cursor-pointer ${
                         selectedRole === 'pastoral'
-                          ? 'border-[#b93c3c] bg-white shadow-md ring-1 ring-[#b93c3c]'
-                          : 'border-[#1c202e]/10 bg-gray-50/30 hover:border-[#1c202e]/30'
+                          ? 'border-secondary bg-surface shadow-md ring-1 ring-secondary'
+                          : 'border-outline bg-background/60 hover:border-control'
                       }`}
                     >
                       <div className="flex items-center justify-between w-full mb-4">
-                        <div className={`p-2 rounded-lg ${selectedRole === 'pastoral' ? 'bg-[#b93c3c]/10 text-[#b93c3c]' : 'bg-[#1c202e]/5 text-primary-muted'}`}>
+                        <div className={`p-2 rounded-lg ${selectedRole === 'pastoral' ? 'bg-secondary/15 text-secondary' : 'bg-surface-dim text-primary-muted'}`}>
                           <BookOpen size={24} />
                         </div>
-                        <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedRole === 'pastoral' ? 'border-[#b93c3c] bg-[#b93c3c]' : 'border-[#1c202e]/20'}`}>
+                        <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedRole === 'pastoral' ? 'border-secondary bg-secondary' : 'border-control/60'}`}>
                           {selectedRole === 'pastoral' && <div className="w-2 h-2 rounded-full bg-white" />}
                         </div>
                       </div>
-                      <h4 className="font-serif text-lg text-[#1c202e] mb-2">Pastor</h4>
+                      <h4 className="font-serif text-lg text-primary mb-2">Pastor</h4>
                       <p className="font-sans text-xs text-primary-muted leading-relaxed">
                         Shepherd the congregation with authority and humility. Oversee administration, counsel members, and lead the liturgy with reverence and technical precision.
                       </p>
                     </button>
                   </div>
                   
-                  <div className="mt-4 pt-6 border-t border-[#1c202e]/10">
+                  <div className="mt-4 pt-6 border-t border-outline">
                     <label htmlFor="council-endorsement" className="flex items-start gap-4 cursor-pointer group">
                       <div className="relative flex items-center justify-center mt-0.5">
                         <input
@@ -373,8 +373,8 @@ export function Roles() {
                           checked={isEndorsed}
                           onChange={(e) => setIsEndorsed(e.target.checked)}
                         />
-                        <div className="w-5 h-5 rounded border border-[#1c202e]/30 bg-white peer-checked:bg-[#1c202e] peer-checked:border-[#1c202e] transition-colors flex items-center justify-center group-hover:border-[#1c202e]/50">
-                          <Check size={14} className="text-white opacity-0 peer-checked:opacity-100 transition-opacity" />
+                        <div className="w-5 h-5 rounded border border-control bg-background peer-checked:bg-primary peer-checked:border-primary transition-colors flex items-center justify-center group-hover:border-primary/70">
+                          <Check size={14} className="text-primary-fg opacity-0 peer-checked:opacity-100 transition-opacity" />
                         </div>
                       </div>
                       <span className="font-sans text-sm text-primary-muted leading-relaxed">
@@ -389,7 +389,7 @@ export function Roles() {
                       type="button"
                       onClick={() => setIsDeleteModalOpen(true)}
                       disabled={isDeleting}
-                      className="bg-transparent text-red-600 hover:text-red-700 hover:bg-red-50 font-sans text-sm font-medium px-4 py-3 min-h-[44px] rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2 w-full sm:w-auto cursor-pointer"
+                      className="bg-transparent text-red-700 hover:bg-red-50 font-sans text-sm font-medium px-4 py-3 min-h-[44px] rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2 w-full sm:w-auto cursor-pointer"
                     >
                       <Trash2 size={16} />
                       {isDeleting ? 'Deleting...' : 'Delete User'}
@@ -398,7 +398,7 @@ export function Roles() {
                       type="button"
                       onClick={handleUpdateRole}
                       disabled={!isEndorsed || !selectedRole || isSubmitting}
-                      className="bg-[#1c202e] text-white font-sans text-sm font-medium px-8 py-3 min-h-[44px] rounded-lg hover:bg-[#1c202e]/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm w-full sm:w-auto flex items-center justify-center cursor-pointer"
+                      className="bg-primary text-primary-fg font-sans text-sm font-medium px-8 py-3 min-h-[44px] rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm w-full sm:w-auto flex items-center justify-center cursor-pointer"
                     >
                       {isSubmitting ? 'Updating...' : 'Update Leadership Role'}
                     </button>
@@ -407,8 +407,8 @@ export function Roles() {
                 </div>
               </>
             ) : (
-              <div className="bg-white border border-[#1c202e]/10 rounded-xl shadow-sm p-8 sm:p-12 flex flex-col items-center justify-center h-full min-h-[360px] text-center">
-                <div className="w-16 h-16 bg-[#1c202e]/5 rounded-full flex items-center justify-center mb-6">
+              <div className="bg-surface border border-outline rounded-xl shadow-sm p-8 sm:p-12 flex flex-col items-center justify-center h-full min-h-[360px] text-center">
+                <div className="w-16 h-16 bg-surface-dim border border-outline rounded-full flex items-center justify-center mb-6">
                   <Users size={28} className="text-primary-muted" />
                 </div>
                 <h2 className="font-serif text-2xl text-primary mb-2">Select a Member</h2>

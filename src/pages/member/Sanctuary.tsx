@@ -71,7 +71,7 @@ export function MemberSanctuary() {
   const filteredSessions = sessions.filter(s => matchesRosterFilter(s.status, filter));
 
   return (
-    <div className="min-h-screen bg-[#faf8f5] pb-28 sm:pb-40">
+    <div className="min-h-screen bg-background pb-28 sm:pb-40">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-10 sm:pt-16">
         
         {/* Breadcrumbs */}
@@ -100,7 +100,7 @@ export function MemberSanctuary() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
               <h2 className="font-sans text-sm font-bold uppercase tracking-widest text-primary">
-                Your Consultations &amp; Appointments Ledger
+                Your Consultations
               </h2>
               <p className="font-sans text-xs text-primary-muted mt-0.5">
                 {filteredSessions.length} total
@@ -111,9 +111,9 @@ export function MemberSanctuary() {
             <RosterFilterChips activeFilter={filter} onFilterChange={setFilter} />
           </div>
 
-          <div className="bg-white rounded-xl border border-primary/10 overflow-hidden shadow-sm">
+          <div className="bg-surface rounded-xl border border-outline overflow-hidden shadow-sm">
             {/* Mobile Card Layout */}
-            <div className="md:hidden divide-y divide-primary/10">
+            <div className="md:hidden divide-y divide-outline">
               {loading ? (
                 <div className="px-4 py-12 text-center text-primary-muted text-sm">
                   <Loader2 className="animate-spin mx-auto mb-2 text-primary-muted" size={24} />
@@ -130,7 +130,7 @@ export function MemberSanctuary() {
                     <div key={session.id} className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-9 h-9 rounded-full bg-[#1c202e]/10 text-primary font-sans flex items-center justify-center text-xs font-semibold shrink-0">
+                          <div className="w-9 h-9 rounded-full bg-surface-dim border border-outline text-primary font-sans flex items-center justify-center text-xs font-semibold shrink-0">
                             {getInitials(session.leaderName)}
                           </div>
                           <div className="min-w-0">
@@ -153,20 +153,21 @@ export function MemberSanctuary() {
                       </div>
 
                       <div className="flex items-center gap-2 pt-1">
-                        {!isInPerson && session.status === 'scheduled' && (
+                        {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                           <JoinSessionButton
                             consultationId={session.id}
-                            initialMeetingLink={session.meetingLink}
+                            initialMeetingLink={session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                             buttonText="Join"
                             loadingText="Joining..."
+                            role="member"
                             icon={<Video size={13} />}
                             showTestButton={false}
-                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 px-3 py-2 bg-[#1c202e] text-white text-xs font-semibold rounded-lg hover:bg-[#1c202e]/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75 whitespace-nowrap"
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 px-3 py-2 bg-primary text-primary-fg text-xs font-semibold rounded-lg hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75 whitespace-nowrap"
                           />
                         )}
                         <Link
                           to={`/member/request/${session.id}`}
-                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 px-3 py-2 bg-[#faf8f5] hover:bg-primary/5 text-primary text-xs font-semibold rounded-lg border border-primary/15 transition-colors whitespace-nowrap"
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 px-3 py-2 bg-background hover:bg-surface-dim/70 text-primary text-xs font-semibold rounded-lg border border-outline transition-colors whitespace-nowrap"
                         >
                           Details
                           <ArrowRight size={12} />
@@ -182,16 +183,16 @@ export function MemberSanctuary() {
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left font-sans text-sm">
                 <thead>
-                  <tr className="border-b border-primary/10 bg-[#faf8f5]">
-                    <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Date &amp; Time</th>
-                    <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Counselor / Leader</th>
+                  <tr className="border-b border-outline bg-surface-dim/40">
+                    <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Date</th>
+                    <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Counselor</th>
                     <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Session Category</th>
                     <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Format</th>
                     <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Status</th>
                     <th className="w-48 px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-primary/5">
+                <tbody className="divide-y divide-outline/60">
                   {loading ? (
                     <tr>
                       <td colSpan={6} className="px-6 py-12 text-center text-primary-muted">
@@ -224,7 +225,7 @@ export function MemberSanctuary() {
 
                           <td className="px-6 py-4 whitespace-nowrap">
                             <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-full bg-[#1c202e]/10 text-primary font-sans flex items-center justify-center text-xs font-semibold">
+                              <div className="w-8 h-8 rounded-full bg-surface-dim border border-outline text-primary font-sans flex items-center justify-center text-xs font-semibold">
                                 {getInitials(session.leaderName)}
                               </div>
                               <span className="text-primary font-medium">
@@ -247,20 +248,21 @@ export function MemberSanctuary() {
 
                           <td className="w-48 px-6 py-4 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-2">
-                              {!isInPerson && session.status === 'scheduled' && (
+                              {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                                 <JoinSessionButton
                                   consultationId={session.id}
-                                  initialMeetingLink={session.meetingLink}
+                                  initialMeetingLink={session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                                   buttonText="Join"
                                   loadingText="Joining..."
+                                  role="member"
                                   icon={<Video size={13} />}
                                   showTestButton={false}
-                                  className="inline-flex items-center justify-center gap-1 px-3 py-1.5 bg-[#1c202e] text-white text-xs font-semibold rounded hover:bg-[#1c202e]/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75 min-w-[64px]"
+                                  className="inline-flex items-center justify-center gap-1 px-3 py-1.5 bg-primary text-primary-fg text-xs font-semibold rounded hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75 min-w-[64px]"
                                 />
                               )}
                               <Link
                                 to={`/member/request/${session.id}`}
-                                className="inline-flex items-center justify-center gap-1 px-3 py-1.5 bg-[#faf8f5] hover:bg-primary/5 text-primary text-xs font-semibold rounded border border-primary/15 transition-colors min-w-[76px]"
+                                className="inline-flex items-center justify-center gap-1 px-3 py-1.5 bg-background hover:bg-surface-dim/70 text-primary text-xs font-semibold rounded border border-outline transition-colors min-w-[76px]"
                               >
                                 Details
                                 <ArrowRight size={12} />
@@ -283,24 +285,24 @@ export function MemberSanctuary() {
             Consultation Preparation Checklist
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 shadow-sm flex flex-col gap-3">
-              <MapPin className="text-[#b93c3c] mb-1" size={20} />
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline shadow-sm flex flex-col gap-3">
+              <MapPin className="text-secondary mb-1" size={20} />
               <h3 className="font-serif text-xl text-primary">Private Location</h3>
               <p className="font-sans text-sm text-primary-muted leading-relaxed">
                 Choose a quiet, undisturbed room to ensure your conversation remains peaceful and completely confidential.
               </p>
             </div>
 
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 shadow-sm flex flex-col gap-3">
-              <BookOpen className="text-[#b93c3c] mb-1" size={20} />
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline shadow-sm flex flex-col gap-3">
+              <BookOpen className="text-secondary mb-1" size={20} />
               <h3 className="font-serif text-xl text-primary">Bible &amp; Notebook</h3>
               <p className="font-sans text-sm text-primary-muted leading-relaxed">
                 Keep your Bible and a notepad ready for scriptural guidance, prayer directives, and pastoral insights.
               </p>
             </div>
 
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 shadow-sm flex flex-col gap-3">
-              <Heart className="text-[#b93c3c] mb-1" size={20} />
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline shadow-sm flex flex-col gap-3">
+              <Heart className="text-secondary mb-1" size={20} />
               <h3 className="font-serif text-xl text-primary">Prayer &amp; Peace</h3>
               <p className="font-sans text-sm text-primary-muted leading-relaxed">
                 Enter your consultation with an open heart. Our pastoral counselors are committed to walking with you in faith.
@@ -313,24 +315,24 @@ export function MemberSanctuary() {
         <section aria-labelledby="trust-pillars-heading">
           <h2 id="trust-pillars-heading" className="sr-only">Trust &amp; Privacy Pillars</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 flex flex-col gap-3 shadow-sm">
-              <Lock className="text-[#b93c3c] mb-1" size={20} />
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline flex flex-col gap-3 shadow-sm">
+              <Lock className="text-secondary mb-1" size={20} />
               <h3 className="font-serif text-xl text-primary">Confidential Counsel</h3>
               <p className="font-sans text-sm text-primary-muted leading-relaxed">
                 All appointments and spiritual counsel remain strictly protected under pastoral non-disclosure.
               </p>
             </div>
             
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 flex flex-col gap-3 shadow-sm">
-              <ShieldCheck className="text-[#b93c3c] mb-1" size={20} />
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline flex flex-col gap-3 shadow-sm">
+              <ShieldCheck className="text-secondary mb-1" size={20} />
               <h3 className="font-serif text-xl text-primary">Immutable Privacy</h3>
               <p className="font-sans text-sm text-primary-muted leading-relaxed">
                 Session records and reflection notes are restricted to your secure account and your assigned spiritual counselor.
               </p>
             </div>
             
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 flex flex-col gap-3 shadow-sm">
-              <ScrollText className="text-[#b93c3c] mb-1" size={20} />
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline flex flex-col gap-3 shadow-sm">
+              <ScrollText className="text-secondary mb-1" size={20} />
               <h3 className="font-serif text-xl text-primary">Pastoral Covenant</h3>
               <p className="font-sans text-sm text-primary-muted leading-relaxed">
                 Every counselor on this platform adheres to biblical standards of pastoral confidentiality and care.

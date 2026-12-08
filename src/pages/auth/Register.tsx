@@ -200,7 +200,7 @@ export function Register() {
               type="text" 
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full bg-white border border-[#e2dcce] focus:border-[#1c202e] focus:ring-1 focus:ring-[#1c202e] rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
+              className="w-full bg-background border border-control/60 text-primary placeholder:text-primary-subtle focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
               placeholder="e.g. John Doe" 
               required 
             />
@@ -215,7 +215,7 @@ export function Register() {
               type="email" 
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-white border border-[#e2dcce] focus:border-[#1c202e] focus:ring-1 focus:ring-[#1c202e] rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
+              className="w-full bg-background border border-control/60 text-primary placeholder:text-primary-subtle focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
               placeholder="you@example.com" 
               required 
             />
@@ -230,7 +230,7 @@ export function Register() {
               type="password" 
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-white border border-[#e2dcce] focus:border-[#1c202e] focus:ring-1 focus:ring-[#1c202e] rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
+              className="w-full bg-background border border-control/60 text-primary placeholder:text-primary-subtle focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
               placeholder="••••••••" 
               minLength={6}
               required 
@@ -245,10 +245,10 @@ export function Register() {
               <button
                 type="button"
                 onClick={() => setRequestedRole('member')}
-                className={`py-2 px-2 rounded-lg text-xs font-medium border text-center transition-all ${
+                className={`py-2 px-2 rounded-lg text-xs font-medium border text-center transition-all cursor-pointer ${
                   requestedRole === 'member'
-                    ? 'bg-primary text-white border-primary shadow-sm'
-                    : 'bg-white text-primary-muted border-[#e2dcce] hover:border-primary/40'
+                    ? 'bg-primary text-primary-fg border-primary shadow-sm'
+                    : 'bg-surface text-primary-muted border-outline hover:border-control hover:text-primary'
                 }`}
               >
                 Church Member
@@ -256,10 +256,10 @@ export function Register() {
               <button
                 type="button"
                 onClick={() => setRequestedRole('leader')}
-                className={`py-2 px-2 rounded-lg text-xs font-medium border text-center transition-all ${
+                className={`py-2 px-2 rounded-lg text-xs font-medium border text-center transition-all cursor-pointer ${
                   requestedRole === 'leader'
-                    ? 'bg-primary text-white border-primary shadow-sm'
-                    : 'bg-white text-primary-muted border-[#e2dcce] hover:border-primary/40'
+                    ? 'bg-primary text-primary-fg border-primary shadow-sm'
+                    : 'bg-surface text-primary-muted border-outline hover:border-control hover:text-primary'
                 }`}
               >
                 Ministry Leader
@@ -267,10 +267,10 @@ export function Register() {
               <button
                 type="button"
                 onClick={() => setRequestedRole('pastor')}
-                className={`py-2 px-2 rounded-lg text-xs font-medium border text-center transition-all ${
+                className={`py-2 px-2 rounded-lg text-xs font-medium border text-center transition-all cursor-pointer ${
                   requestedRole === 'pastor'
-                    ? 'bg-primary text-white border-primary shadow-sm'
-                    : 'bg-white text-primary-muted border-[#e2dcce] hover:border-primary/40'
+                    ? 'bg-primary text-primary-fg border-primary shadow-sm'
+                    : 'bg-surface text-primary-muted border-outline hover:border-control hover:text-primary'
                 }`}
               >
                 Pastor
@@ -292,7 +292,7 @@ export function Register() {
             <button 
               type="submit" 
               disabled={loading}
-              className="w-full bg-[#1e232a] text-white hover:bg-[#2c323b] py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-colors flex justify-center items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-md cursor-pointer"
+              className="w-full bg-primary text-primary-fg hover:bg-primary/90 py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-colors flex justify-center items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-md cursor-pointer"
             >
               {loading ? (
                 <>

@@ -13,40 +13,31 @@ import { InsetPanel } from './InsetPanel';
 import { formatDateTime, formatMeetingMethod } from '../../lib/canonical';
 import { Popover } from '../ui/Popover';
 
-export const BUFFER_MINUTES_BEFORE_START = 10;
-export const SESSION_OPEN_LEAD_MINUTES = BUFFER_MINUTES_BEFORE_START;
+export const BUFFER_MINUTES_BEFORE_START = 0;
+export const SESSION_OPEN_LEAD_MINUTES = 0;
 export const DEFAULT_SESSION_DURATION_MINUTES = 45;
 
 export type SessionJoinState = 'upcoming' | 'joinable' | 'ended';
 
 export function calculateJoinState(
   status: string | undefined,
-  scheduledStart: string | null | undefined,
-  scheduledEnd: string | null | undefined,
-  durationMinutes: number = DEFAULT_SESSION_DURATION_MINUTES,
-  now: Date = new Date(),
-  bufferMinutes: number = BUFFER_MINUTES_BEFORE_START
+  _scheduledStart?: string | null,
+  _scheduledEnd?: string | null,
+  _durationMinutes: number = DEFAULT_SESSION_DURATION_MINUTES,
+  _now: Date = new Date(),
+  _bufferMinutes: number = BUFFER_MINUTES_BEFORE_START
 ): SessionJoinState {
   if (!status) return 'upcoming';
-  if (status === 'completed' || status === 'cancelled' || status === 'archived') {
+  const normalized = status.toLowerCase().trim();
+  if (
+    normalized === 'completed' ||
+    normalized === 'cancelled' ||
+    normalized === 'canceled' ||
+    normalized === 'archived'
+  ) {
     return 'ended';
   }
-  if (status !== 'scheduled') {
-    return 'upcoming';
-  }
-  if (!scheduledStart) return 'upcoming';
-
-  const startTime = new Date(scheduledStart);
-  if (isNaN(startTime.getTime())) return 'upcoming';
-
-  const durationMs = durationMinutes * 60 * 1000;
-  const endTime = scheduledEnd ? new Date(scheduledEnd) : new Date(startTime.getTime() + durationMs);
-  const bufferStart = new Date(startTime.getTime() - bufferMinutes * 60 * 1000);
-
-  if (now.getTime() > endTime.getTime()) {
-    return 'ended';
-  }
-  if (now.getTime() >= bufferStart.getTime()) {
+  if (normalized === 'scheduled' || normalized === 'confirmed') {
     return 'joinable';
   }
   return 'upcoming';
@@ -127,7 +118,10 @@ export function DarkHeroCard({
   const isUnderReview = !isConfirmed && !isCompleted && !isCancelled;
 
   // Background styling
-  const bgClass = joinState === 'ended' || isCompleted || isCancelled ? 'bg-[#252834]' : 'bg-[#1c202e]';
+  const bgClass =
+    joinState === 'ended' || isCompleted || isCancelled
+      ? 'bg-[#252834]'
+      : 'bg-[#1c202e]';
 
   return (
     <div className={`${bgClass} rounded-2xl p-5 sm:p-8 text-white shadow-xl border border-white/10 relative overflow-hidden transition-colors`}>
@@ -233,32 +227,27 @@ export function DarkHeroCard({
           {/* Confirmed State Actions */}
           {isConfirmed && (
             <>
-              {/* Enter Session Room Button (hidden when ended) */}
+              {/* Enter Session Room Button (always joinable when active/scheduled) */}
               {joinState !== 'ended' && !isInPerson && (
                 <div className="flex flex-col items-stretch sm:items-start gap-1 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={onEnterSession}
-                    disabled={joinState === 'upcoming' || isJoiningSession}
+                    disabled={isJoiningSession}
                     className="w-full sm:w-auto min-h-[44px] px-6 py-3 bg-white text-[#1c202e] hover:bg-white/95 rounded-xl font-sans text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-md active-sink cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isJoiningSession ? (
                       <>
-                        <Loader2 size={16} className="animate-spin text-primary" />
+                        <Loader2 size={16} className="animate-spin text-[#1c202e]" />
                         <span>Connecting...</span>
                       </>
                     ) : (
                       <>
-                        <Video size={16} className="text-primary" />
+                        <Video size={16} className="text-[#1c202e]" />
                         <span>Enter Session Room</span>
                       </>
                     )}
                   </button>
-                  {joinState === 'upcoming' && (
-                    <span className="text-xs text-stone-300 pl-1">
-                      Opens 10 minutes before your session
-                    </span>
-                  )}
                 </div>
               )}
 
@@ -287,7 +276,7 @@ export function DarkHeroCard({
                   onClick={onRescheduleClick}
                   className="w-full sm:w-auto min-h-[44px] px-6 py-3 bg-white text-[#1c202e] hover:bg-white/95 rounded-xl font-sans text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-md active-sink cursor-pointer"
                 >
-                  <Clock size={16} className="text-primary" />
+                  <Clock size={16} className="text-[#1c202e]" />
                   <span>Reschedule Time</span>
                 </button>
               )}
@@ -317,7 +306,7 @@ export function DarkHeroCard({
                 >
                   {isConfirmingAppointment ? (
                     <>
-                      <Loader2 size={18} className="animate-spin text-primary" />
+                      <Loader2 size={18} className="animate-spin text-[#1c202e]" />
                       <span>Confirming...</span>
                     </>
                   ) : (

@@ -144,7 +144,7 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export const buttonTokens: Record<ButtonVariant, string> = {
-  primary: 'bg-primary text-white hover:bg-primary/90 shadow-sm active-sink transition-colors disabled:opacity-50 cursor-pointer',
+  primary: 'bg-primary text-primary-fg hover:bg-primary/90 shadow-sm active-sink transition-colors disabled:opacity-50 cursor-pointer',
   secondary: 'border border-control text-primary hover:bg-surface-dim transition-colors active-sink disabled:opacity-50 cursor-pointer',
   ghost: 'text-primary hover:bg-surface-dim/50 border border-control transition-colors disabled:opacity-50 cursor-pointer',
   danger: 'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition-colors active-sink disabled:opacity-50 cursor-pointer',
@@ -173,10 +173,10 @@ export interface CandidateConsultation {
 }
 
 /**
- * F3: Selects the nearest upcoming consultation:
- * - Status must be Scheduled/Confirmed (never Cancelled, Completed, or Under Review).
- * - Excludes any whose end time has passed (end = start + duration, default 45 mins; session in progress still qualifies).
- * - Earliest start time; tie-break: earliest created.
+ * F3: Selects the most relevant active consultation for the banner:
+ * - Status must be Scheduled/Confirmed (never Cancelled, Completed, Archived, or Under Review).
+ * - Never hides active scheduled sessions even after their scheduled time window (no join time restriction).
+ * - Prioritizes upcoming / in-progress sessions (now <= end) by earliest start time, then still-active past sessions by most recent start time.
  * - Returns null if none qualify.
  */
 export function getNearestUpcomingConsultation<T extends CandidateConsultation>(
@@ -185,30 +185,35 @@ export function getNearestUpcomingConsultation<T extends CandidateConsultation>(
 ): T | null {
   const candidates = consultations.filter((c) => {
     const status = (c.status || '').toLowerCase().trim();
-    if (status !== 'scheduled' && status !== 'confirmed') {
-      return false;
-    }
-    const startStr = c.scheduledStart || c.selectedTime;
-    if (!startStr) return false;
-    const start = new Date(startStr).getTime();
-    if (isNaN(start)) return false;
-
-    const duration = c.durationMinutes || 45;
-    const end = c.scheduledEnd ? new Date(c.scheduledEnd).getTime() : start + duration * 60000;
-    if (isNaN(end)) return false;
-
-    // Exclude if end time has passed; in-progress sessions (now <= end) still qualify
-    return nowMs <= end;
+    return status === 'scheduled' || status === 'confirmed';
   });
 
   if (candidates.length === 0) return null;
 
+  const getStartAndEnd = (c: T) => {
+    const startStr = c.scheduledStart || c.selectedTime || c.createdAt;
+    const parsedStart = startStr ? new Date(startStr).getTime() : NaN;
+    const start = Number.isNaN(parsedStart) ? nowMs : parsedStart;
+    const duration = c.durationMinutes || 45;
+    const parsedEnd = c.scheduledEnd ? new Date(c.scheduledEnd).getTime() : start + duration * 60000;
+    const end = Number.isNaN(parsedEnd) ? start + duration * 60000 : parsedEnd;
+    return { start, end, isUpcomingOrActive: nowMs <= end };
+  };
+
   candidates.sort((a, b) => {
-    const startA = new Date(a.scheduledStart || a.selectedTime || 0).getTime();
-    const startB = new Date(b.scheduledStart || b.selectedTime || 0).getTime();
-    if (startA !== startB) {
-      return startA - startB;
+    const metaA = getStartAndEnd(a);
+    const metaB = getStartAndEnd(b);
+
+    if (metaA.isUpcomingOrActive !== metaB.isUpcomingOrActive) {
+      return metaA.isUpcomingOrActive ? -1 : 1;
     }
+
+    if (metaA.isUpcomingOrActive) {
+      if (metaA.start !== metaB.start) return metaA.start - metaB.start;
+    } else {
+      if (metaA.start !== metaB.start) return metaB.start - metaA.start;
+    }
+
     const createdA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
     const createdB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
     return createdA - createdB;

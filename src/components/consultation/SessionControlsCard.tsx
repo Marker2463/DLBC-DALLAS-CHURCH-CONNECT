@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { 
   Video, 
   Sparkles, 
@@ -10,8 +11,9 @@ import {
 } from 'lucide-react';
 import { Consultation } from '../../types/consultation';
 import { generateGoogleCalendarUrl } from '../../lib/calendarHelper';
+import { getOrInitializeMeetUrl } from '../../lib/appointmentService';
+import { useToast } from '../ui/ToastProvider';
 import JoinSessionButton from '../JoinSessionButton';
-import { SESSION_OPEN_LEAD_MINUTES } from './DarkHeroCard';
 
 interface SessionControlsCardProps {
   role: 'member' | 'pastor' | 'leader';
@@ -54,37 +56,51 @@ export function SessionControlsCard({
   isSubmittingFinalize = false,
   onMarkCompleted,
 }: SessionControlsCardProps) {
-  const isScheduled = consultation.status === 'scheduled' || consultation.status === 'completed';
-  const isCancelled = consultation.status === 'cancelled';
-  const isCompleted = consultation.status === 'completed';
+  const { showToast } = useToast();
+  const [testingRoomLocal, setTestingRoomLocal] = useState(false);
+
+  const normalizedStatus = (consultation.status || '').toLowerCase().trim();
+  const isScheduled =
+    normalizedStatus === 'scheduled' ||
+    normalizedStatus === 'confirmed' ||
+    normalizedStatus === 'completed';
+  const isCancelled = normalizedStatus === 'cancelled' || normalizedStatus === 'canceled';
+  const isCompleted = normalizedStatus === 'completed';
   const isOnline = consultation.meetingMethod !== 'in_person';
 
-  const startTimeStr = consultation.scheduledStart || consultation.selectedTime;
-  const startTime = startTimeStr ? new Date(startTimeStr) : null;
-  const durationMs = 45 * 60 * 1000;
-  const endTime = consultation.scheduledEnd 
-    ? new Date(consultation.scheduledEnd) 
-    : (startTime ? new Date(startTime.getTime() + durationMs) : null);
-
-  const bufferStartTime = startTime 
-    ? new Date(startTime.getTime() - SESSION_OPEN_LEAD_MINUTES * 60 * 1000) 
-    : null;
-
-  const isEnded = Boolean(
-    (endTime && now > endTime) || isCompleted
-  );
-  const isJoinable = Boolean(
-    !isEnded && bufferStartTime && now >= bufferStartTime
-  );
+  const isEnded = isCompleted || isCancelled || normalizedStatus === 'archived';
+  const isJoinable = !isEnded;
 
   const googleCalUrl = generateGoogleCalendarUrl(consultation);
-  const meetingLink = consultation.meetUrl || consultation.googleMeetUrl || consultation.meetingLink || (consultation as any)?.meeting?.url || null;
+  const meetingLink =
+    consultation.hostMeetingLink ||
+    consultation.googleMeetUrl ||
+    consultation.meetUrl ||
+    consultation.meetingLink ||
+    (consultation as any)?.meeting?.url ||
+    null;
+
+  const handleDefaultTestRoom = async () => {
+    setTestingRoomLocal(true);
+    try {
+      const resolvedUrl = await getOrInitializeMeetUrl(consultation.id);
+      window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
+    } catch (err: any) {
+      showToast({
+        variant: 'error',
+        title: 'Unable to Open Test Room',
+        message: err?.message || 'Unable to verify and open the consultation room.',
+      });
+    } finally {
+      setTestingRoomLocal(false);
+    }
+  };
 
   const title = role === 'member' ? 'Session Controls' : (role === 'leader' ? 'Leader Controls' : 'Pastoral Controls');
 
   return (
     <div className="bg-surface rounded-xl p-6 halo-border">
-      <h2 className="font-sans text-sm font-semibold text-primary mb-4 border-b border-primary/10 pb-2">
+      <h2 className="font-sans text-sm font-semibold text-primary mb-4 border-b border-outline pb-2">
         {title}
       </h2>
 
@@ -95,10 +111,10 @@ export function SessionControlsCard({
             type="button"
             onClick={onFinalizeMeeting}
             disabled={isSubmittingFinalize}
-            className="w-full min-h-[44px] bg-[#1c202e] hover:bg-[#1c202e]/90 text-white py-3 px-4 rounded-lg font-sans text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-sm active-sink cursor-pointer disabled:opacity-50"
+            className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-primary-fg py-3 px-4 rounded-lg font-sans text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-sm active-sink cursor-pointer disabled:opacity-50"
           >
             {isSubmittingFinalize ? (
-              <Loader2 size={16} className="animate-spin text-white" aria-hidden="true" />
+              <Loader2 size={16} className="animate-spin" aria-hidden="true" />
             ) : (
               <CheckCircle2 size={16} className="text-emerald-400" aria-hidden="true" />
             )}
@@ -106,50 +122,38 @@ export function SessionControlsCard({
           </button>
         )}
 
-        {/* 1. Enter Session Room (dark primary) */}
-        {isScheduled && !isEnded && isOnline && (
-          isJoinable ? (
-            <JoinSessionButton
-              consultationId={consultation.id}
-              initialMeetingLink={meetingLink}
-              buttonText={role === 'member' ? 'Join Pastoral Session' : 'Start & Host Meeting'}
-              loadingText="Connecting..."
-              role={role}
-              icon={<Video size={16} />}
-              showTestButton={false}
-              className="w-full min-h-[44px] bg-[#1c202e] hover:bg-[#1c202e]/90 text-white py-3 px-4 rounded-lg font-sans text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-sm active-sink cursor-pointer disabled:opacity-50"
-            />
-          ) : (
-            <button
-              type="button"
-              disabled
-              aria-disabled="true"
-              className="w-full min-h-[44px] bg-[#1c202e]/40 text-white/60 py-3 px-4 rounded-lg font-sans text-sm font-semibold flex items-center justify-center gap-2 cursor-not-allowed"
-            >
-              <Video size={16} aria-hidden="true" />
-              Enter Session Room
-            </button>
-          )
+        {/* 1. Enter Session Room (dark primary — no time restriction) */}
+        {isJoinable && isOnline && (
+          <JoinSessionButton
+            consultationId={consultation.id}
+            initialMeetingLink={meetingLink}
+            buttonText={role === 'member' ? 'Join Pastoral Session' : 'Start & Host Meeting'}
+            loadingText="Connecting..."
+            role={role}
+            icon={<Video size={16} />}
+            showTestButton={false}
+            className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-primary-fg py-3 px-4 rounded-lg font-sans text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-sm active-sink cursor-pointer disabled:opacity-50"
+          />
         )}
 
-        {/* 2. Test Room (gray secondary, with sparkle icon inside) */}
+        {/* 2. Test Room (gray secondary, authenticated via backend) */}
         {!isEnded && isOnline && !isCancelled && (
           <button
             type="button"
             onClick={() => {
               if (onTestRoom) {
                 onTestRoom();
-              } else if (meetingLink && !meetingLink.includes('/new')) {
-                window.open(meetingLink, '_blank', 'noopener,noreferrer');
+              } else {
+                void handleDefaultTestRoom();
               }
             }}
-            disabled={isTestingRoom}
-            className="w-full min-h-[44px] bg-stone-100 hover:bg-stone-200 text-stone-700 py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-stone-300 cursor-pointer disabled:opacity-50"
+            disabled={isTestingRoom || testingRoomLocal}
+            className="w-full min-h-[44px] bg-surface-dim hover:bg-outline/60 text-primary py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-control/50 cursor-pointer disabled:opacity-50"
           >
-            {isTestingRoom ? (
-              <Loader2 size={16} className="animate-spin text-stone-600" aria-hidden="true" />
+            {isTestingRoom || testingRoomLocal ? (
+              <Loader2 size={16} className="animate-spin text-primary-muted" aria-hidden="true" />
             ) : (
-              <Sparkles size={16} className="text-stone-500 shrink-0" aria-hidden="true" />
+              <Sparkles size={16} className="text-primary-muted shrink-0" aria-hidden="true" />
             )}
             Test Room
           </button>
@@ -160,7 +164,7 @@ export function SessionControlsCard({
           href={googleCalUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="w-full min-h-[44px] bg-surface hover:bg-primary/5 text-primary py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-primary/10 cursor-pointer"
+          className="w-full min-h-[44px] bg-surface hover:bg-surface-dim text-primary py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-outline cursor-pointer"
         >
           <CalendarIcon size={16} aria-hidden="true" />
           Add to Google Calendar
@@ -171,7 +175,7 @@ export function SessionControlsCard({
           <button
             type="button"
             onClick={onRescheduleClick}
-            className="w-full min-h-[44px] bg-surface hover:bg-primary/5 text-primary py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-primary/10 cursor-pointer"
+            className="w-full min-h-[44px] bg-surface hover:bg-surface-dim text-primary py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-outline cursor-pointer"
           >
             <Clock size={16} aria-hidden="true" />
             Reschedule Time
@@ -180,7 +184,7 @@ export function SessionControlsCard({
 
         {/* Reschedule Form Dropdown */}
         {isEditingTime && onUpdateTime && onNewDateChange && onNewTimeChange && (
-          <div className="mt-3 p-4 border border-primary/10 rounded-xl bg-[#faf8f5] space-y-3">
+          <div className="mt-3 p-4 border border-outline rounded-xl bg-background space-y-3">
             <div>
               <label htmlFor="reschedule-date-input" className="block text-xs font-semibold text-primary mb-1 uppercase tracking-wider">
                 New Date
@@ -191,7 +195,7 @@ export function SessionControlsCard({
                 type="date" 
                 value={newDate} 
                 onChange={(e) => onNewDateChange(e.target.value)} 
-                className="w-full min-h-[44px] bg-white border border-primary/20 rounded-lg p-2.5 text-sm text-primary focus:outline-none focus:border-primary" 
+                className="w-full min-h-[44px] bg-surface border border-control/60 rounded-lg p-2.5 text-sm text-primary focus:outline-none focus:border-primary" 
               />
             </div>
             <div>
@@ -204,14 +208,14 @@ export function SessionControlsCard({
                 type="time" 
                 value={newTime} 
                 onChange={(e) => onNewTimeChange(e.target.value)} 
-                className="w-full min-h-[44px] bg-white border border-primary/20 rounded-lg p-2.5 text-sm text-primary focus:outline-none focus:border-primary" 
+                className="w-full min-h-[44px] bg-surface border border-control/60 rounded-lg p-2.5 text-sm text-primary focus:outline-none focus:border-primary" 
               />
             </div>
             <button 
               type="button"
               onClick={onUpdateTime} 
               disabled={isUpdatingTime || !newDate || !newTime} 
-              className="w-full min-h-[44px] bg-[#1c202e] hover:bg-[#1c202e]/90 text-white py-2.5 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+              className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-primary-fg py-2.5 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
             >
               {isUpdatingTime ? 'Updating...' : 'Confirm Reschedule'}
             </button>
@@ -223,7 +227,7 @@ export function SessionControlsCard({
           <button 
             type="button"
             onClick={onMarkCompleted} 
-            className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-white py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 active-sink cursor-pointer"
+            className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-primary-fg py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 active-sink cursor-pointer"
           >
             <Check size={16} aria-hidden="true" />
             Mark as Completed
@@ -236,7 +240,7 @@ export function SessionControlsCard({
             type="button"
             onClick={onCancelClick}
             disabled={isCancelling}
-            className="w-full min-h-[44px] bg-stone-100 hover:bg-stone-200 text-stone-700 py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-stone-300 cursor-pointer disabled:opacity-50"
+            className="w-full min-h-[44px] bg-surface-dim hover:bg-outline/60 text-primary py-3 px-4 rounded-lg font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-control/50 cursor-pointer disabled:opacity-50"
           >
             <X size={16} aria-hidden="true" />
             Cancel Consultation

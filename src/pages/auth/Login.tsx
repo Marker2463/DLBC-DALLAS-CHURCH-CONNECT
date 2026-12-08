@@ -288,7 +288,7 @@ export function Login() {
               <div className="flex-1 h-[1px] bg-primary/10"></div>
             </div>
 
-            <div className="w-full mb-6 p-3.5 sm:p-4 rounded-xl bg-[#faf8f5] border border-primary/10 text-left">
+            <div className="w-full mb-6 p-3.5 sm:p-4 rounded-xl bg-background border border-outline text-left">
               <div className="flex flex-wrap items-center justify-between gap-1 mb-2.5">
                 <span className="font-sans text-xs font-bold text-primary uppercase tracking-widest">
                   Quick Demo Access
@@ -303,7 +303,7 @@ export function Login() {
                     type="button"
                     disabled={loading}
                     onClick={() => handleQuickDemoLogin(demo)}
-                    className="px-2.5 py-2 rounded-lg bg-white border border-primary/15 hover:border-[#1c202e] hover:bg-primary/[0.02] transition-all text-left group shadow-sm disabled:opacity-60 cursor-pointer"
+                    className="px-2.5 py-2 rounded-lg bg-surface border border-outline hover:border-primary hover:bg-surface-dim transition-all text-left group shadow-sm disabled:opacity-60 cursor-pointer"
                   >
                     <span className="block font-sans text-xs font-semibold text-primary group-hover:text-primary transition-colors truncate">
                       {quickAction === demo.label ? <Loader2 size={12} className="animate-spin inline mr-1" /> : null}
@@ -337,7 +337,7 @@ export function Login() {
                 type="email" 
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-white border border-[#e2dcce] focus:border-[#1c202e] focus:ring-1 focus:ring-[#1c202e] rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
+                className="w-full bg-background border border-control/60 text-primary placeholder:text-primary-subtle focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
                 placeholder="you@dlbc.org" 
                 required
               />
@@ -355,7 +355,7 @@ export function Login() {
               type="password" 
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-white border border-[#e2dcce] focus:border-[#1c202e] focus:ring-1 focus:ring-[#1c202e] rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
+              className="w-full bg-background border border-control/60 text-primary placeholder:text-primary-subtle focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-sm px-3.5 py-2.5 outline-none transition-colors" 
               placeholder="••••••••" 
               required
             />
@@ -365,7 +365,7 @@ export function Login() {
             <button 
               type="submit" 
               disabled={loading}
-              className="w-full bg-[#1e232a] text-white hover:bg-[#2c323b] py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-colors flex justify-center items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-md cursor-pointer"
+              className="w-full bg-primary text-primary-fg hover:bg-primary/90 py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-colors flex justify-center items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-md cursor-pointer"
             >
               {loading && !quickAction ? (
                 <>

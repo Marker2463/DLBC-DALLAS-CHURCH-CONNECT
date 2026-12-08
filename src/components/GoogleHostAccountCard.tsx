@@ -1,32 +1,38 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../lib/AuthContext';
-import { Video, CheckCircle2, RefreshCw, Link2 } from 'lucide-react';
+import { Video, CheckCircle2, RefreshCw, Link2, AlertCircle } from 'lucide-react';
 import { useToast } from './ui/ToastProvider';
+import {
+  connectPastorGoogleCalendar,
+  getPastorGoogleCalendarStatus,
+} from '../lib/googleMeetClient';
 
 export function GoogleHostAccountCard() {
-  const { user, getIdToken } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
-  const [status, setStatus] = useState<{ connected: boolean; email?: string | null; connectedAt?: string | null }>({
+  const [status, setStatus] = useState<{
+    connected: boolean;
+    expired?: boolean;
+    email?: string | null;
+    connectedAt?: string | null;
+  }>({
     connected: false,
+    expired: false,
   });
 
   const fetchStatus = async () => {
     if (!user) return;
     try {
       setLoading(true);
-      const idToken = await getIdToken();
-      if (!idToken) return;
-      const res = await fetch('/api/google/status', {
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
+      const data = await getPastorGoogleCalendarStatus();
+      setStatus({
+        connected: Boolean(data.connected),
+        expired: Boolean(data.expired),
+        email: data.email || null,
+        connectedAt: data.connectedAt || null,
       });
-      if (res.ok) {
-        const data = await res.json();
-        setStatus(data);
-      }
     } catch (err: any) {
       console.warn('Failed to fetch Google host account status:', err);
     } finally {
@@ -42,20 +48,16 @@ export function GoogleHostAccountCard() {
     if (!user || connecting) return;
     try {
       setConnecting(true);
-      const idToken = await getIdToken();
-      if (!idToken) {
-        throw new Error('Not authenticated. Please log in again.');
+      const mode = await connectPastorGoogleCalendar(user.email || undefined);
+      if (mode === 'popup') {
+        await fetchStatus();
+        showToast({
+          variant: 'success',
+          title: 'Google Calendar Connected',
+          message: 'Your Google account is authorized for generating Google Meet links.',
+        });
+        setConnecting(false);
       }
-      const res = await fetch('/api/google/connect', {
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
-      const data = await res.json();
-      if (!res.ok || !data.url) {
-        throw new Error(data.error || 'Unable to initiate Google connection. Check server OAuth settings.');
-      }
-      window.location.href = data.url;
     } catch (err: any) {
       console.error('Google connect error:', err);
       showToast({
@@ -74,15 +76,23 @@ export function GoogleHostAccountCard() {
           <Video size={18} className="text-primary-muted shrink-0" />
           <h2 className="font-serif text-xl text-primary truncate">Google Meet Host</h2>
         </div>
-        {status.connected && (
+        {status.connected ? (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60 whitespace-nowrap shrink-0">
-            <CheckCircle2 size={12} className="text-emerald-600" /> Active Host
+            <CheckCircle2 size={12} className="text-emerald-600" /> Connected
+          </span>
+        ) : status.expired ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200/60 whitespace-nowrap shrink-0">
+            <AlertCircle size={12} className="text-amber-600" /> Reconnect Required
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200/60 whitespace-nowrap shrink-0">
+            <AlertCircle size={12} className="text-amber-600" /> Not Connected
           </span>
         )}
       </div>
 
       <p className="font-sans text-xs text-primary-muted leading-relaxed mb-5">
-        Consultation video rooms generate automatically via the central pastoral office. Personal linking is optional.
+        Connect your own Google account to create Google Meet sessions on your primary calendar and invite assigned members automatically.
       </p>
 
       {loading ? (
@@ -112,26 +122,31 @@ export function GoogleHostAccountCard() {
             className="w-full inline-flex min-h-[42px] items-center justify-center gap-1.5 py-2.5 px-4 rounded-lg bg-surface hover:bg-primary/5 text-primary border border-primary/15 font-sans text-xs font-semibold tracking-wider transition-colors cursor-pointer active-sink disabled:opacity-50"
           >
             <RefreshCw size={13} className={connecting ? 'animate-spin' : ''} />
-            <span>{connecting ? 'Redirecting to Google...' : 'Reconnect Host Account'}</span>
+            <span>{connecting ? 'Redirecting to Google...' : 'Reconnect Google Account'}</span>
           </button>
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-dim/70 px-3.5 py-2.5 border border-primary/10">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-xs text-primary">
-              <CheckCircle2 size={14} className="shrink-0 text-emerald-600" />
-              <span>Central Pastoral Office Active</span>
-            </span>
-          </div>
+          {status.expired && status.email && (
+            <div className="rounded-lg bg-amber-50/70 px-3.5 py-2.5 border border-amber-200 text-xs text-amber-900">
+              Authorization for <span className="font-mono font-semibold">{status.email}</span> expired or was revoked. Reconnect below to create new Google Meet sessions.
+            </div>
+          )}
 
           <button
             type="button"
             onClick={handleConnect}
             disabled={connecting}
-            className="w-full inline-flex min-h-[42px] items-center justify-center gap-2 py-2.5 px-4 rounded-lg border border-primary/15 bg-surface hover:bg-primary/5 text-primary font-sans text-xs font-semibold tracking-wider transition-colors cursor-pointer active-sink disabled:opacity-50"
+            className="w-full inline-flex min-h-[42px] items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#1c202e] hover:bg-[#1c202e]/90 text-white font-sans text-xs font-semibold tracking-wider transition-colors cursor-pointer active-sink disabled:opacity-50"
           >
             <Link2 size={14} />
-            <span>{connecting ? 'Connecting to Google...' : 'Link Personal Google Account (Optional)'}</span>
+            <span>
+              {connecting
+                ? 'Connecting to Google...'
+                : status.expired
+                  ? 'Reconnect Google Account'
+                  : 'Connect Google Account'}
+            </span>
           </button>
         </div>
       )}

@@ -1,31 +1,228 @@
 import express from "express";
-import { rateLimit } from "express-rate-limit";
+import rateLimit from "express-rate-limit";
 import path from "path";
-import { google } from "googleapis";
 import dotenv from "dotenv";
+import { getCalendarClient, OAuth2Client } from "./src/server/googleLoader";
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { createZoomMeeting, updateZoomMeeting, deleteZoomMeeting } from "./src/lib/zoom";
 import googleMeetRoutes from "./server/googleMeetRoutes";
-import { createHostedMeeting } from "./src/server/meet";
+import {
+  buildCanonicalMeetingUpdatePayload,
+  ConsultationAuthError,
+  createConsultationMeetingAsLeader,
+  createHostedMeeting,
+  getConsultationMeetingForJoin,
+  getHostOAuth2Client,
+  HostedMeetingResult,
+  isInvalidGrantError,
+  LeaderGoogleAuthRequiredError,
+  MeetConfigurationError,
+  MeetingNotCreatedError,
+  MeetSpaceRestrictionError,
+  normalizeGoogleMeetUrl,
+} from "./src/server/meet";
 import { isSyntheticMeetUrl } from "./src/lib/meetUrlUtils";
+import {
+  buildSlotDocId,
+  getDateKeyAndSlotInTimeZone,
+  normalizeSlotLabel,
+  parseTimeParts,
+  toSlotSlug,
+} from "./src/lib/slotUtils";
 
 dotenv.config();
 
-// In-flight concurrency lock to deduplicate simultaneous requests for the same consultation
-const inFlightJoinRequests = new Map<string, Promise<any>>();
+class SlotConflictError extends Error {
+  statusCode = 409;
+  constructor(message: string) {
+    super(message);
+    this.name = 'SlotConflictError';
+  }
+}
+
+class RequestValidationError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = 'RequestValidationError';
+    this.statusCode = statusCode;
+  }
+}
+
+function resolveSlotMetadata(
+  leaderId: string | null,
+  isoOrDate: string | Date,
+  explicitDateKey?: string | null,
+  explicitTimeSlot?: string | null
+) {
+  const startDate = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(startDate.getTime())) {
+    throw new RequestValidationError('Invalid consultation start date or time.', 400);
+  }
+
+  let dateKey: string | null = null;
+  let timeSlot: string | null = null;
+  let slotSlug: string | null = null;
+
+  if (
+    explicitDateKey &&
+    /^\d{4}-\d{2}-\d{2}$/.test(explicitDateKey.trim()) &&
+    explicitTimeSlot &&
+    parseTimeParts(explicitTimeSlot)
+  ) {
+    dateKey = explicitDateKey.trim();
+    timeSlot = normalizeSlotLabel(explicitTimeSlot);
+    slotSlug = toSlotSlug(timeSlot);
+  } else {
+    const derived = getDateKeyAndSlotInTimeZone(startDate);
+    if (derived) {
+      dateKey = derived.dateKey;
+      timeSlot = derived.timeSlot;
+      slotSlug = derived.slotSlug;
+    }
+  }
+
+  const slotDocId =
+    leaderId && dateKey && slotSlug
+      ? buildSlotDocId(leaderId, dateKey, slotSlug)
+      : null;
+
+  return {
+    startDate,
+    dateKey,
+    timeSlot,
+    slotSlug,
+    slotDocId,
+  };
+}
+
+function isConsultationActiveStatus(status: unknown): boolean {
+  const normalized = String(status || '').toLowerCase().trim();
+  return !['cancelled', 'canceled', 'completed', 'archived'].includes(normalized);
+}
+
+function isValidSessionMeetingUrl(rawUrl: unknown, consultationId: string, method?: string): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || isSyntheticMeetUrl(trimmed, consultationId)) return null;
+
+  if (method === 'zoom') {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase().endsWith('zoom.us')) {
+        return trimmed;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  // Accept valid Google Meet links (`https://meet.google.com/xxx-yyyy-zzz`) or Zoom URLs
+  const meetNormalized = normalizeGoogleMeetUrl(trimmed);
+  if (meetNormalized) return meetNormalized;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase().endsWith('zoom.us')) {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function extractStoredConsultationUrls(
+  data: Record<string, any>,
+  consultationId: string
+): { attendeeUrl: string | null; hostUrl: string | null } {
+  const method = data?.meetingMethod === 'zoom' ? 'zoom' : 'google_meet';
+  const candidates = [
+    data?.meeting?.url,
+    data?.meetUrl,
+    data?.googleMeetUrl,
+    data?.meetingLink,
+  ];
+  let attendeeUrl: string | null = null;
+  for (const candidate of candidates) {
+    const valid = isValidSessionMeetingUrl(candidate, consultationId, method);
+    if (valid) {
+      attendeeUrl = valid;
+      break;
+    }
+  }
+
+  const hostCandidates = [
+    data?.hostMeetingLink,
+    data?.meeting?.hostUrl,
+    attendeeUrl,
+  ];
+  let hostUrl: string | null = attendeeUrl;
+  for (const candidate of hostCandidates) {
+    const valid = isValidSessionMeetingUrl(candidate, consultationId, method);
+    if (valid) {
+      hostUrl = valid;
+      break;
+    }
+  }
+
+  return { attendeeUrl, hostUrl };
+}
+
+// Rate limit & server-side helpers (meet provisioning & in-flight locks live in src/server/meet.ts)
+const rateLimitValidateConfig = {
+  trustProxy: false,
+  xForwardedForHeader: false,
+  forwardedHeader: false,
+};
+
+const apiGeneralRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  requestPropertyName: 'apiRateLimit',
+  validate: rateLimitValidateConfig,
+  message: { success: false, error: 'Too many requests. Please try again later.' },
+});
+
+const consultationReadRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: rateLimitValidateConfig,
+  message: { success: false, error: 'Too many schedule lookup requests. Please try again later.' },
+});
+
+const consultationMutationRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: rateLimitValidateConfig,
+  message: { success: false, error: 'Too many consultation requests. Please try again later.' },
+});
+
 const consultationJoinRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  validate: {
-    trustProxy: false,
-    xForwardedForHeader: false,
-    forwardedHeader: false,
-  },
+  validate: rateLimitValidateConfig,
   message: { success: false, error: 'Too many consultation join requests. Please try again later.' },
+});
+
+const adminOperationRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: rateLimitValidateConfig,
+  message: { success: false, error: 'Too many administrative requests. Please try again later.' },
 });
 
 function getAdminFirestore() {
@@ -72,23 +269,124 @@ async function startServer() {
   });
 
   app.use(express.json());
+  app.use("/api", apiGeneralRateLimit);
 
   // Mount Canonical Google Meet & Pastor OAuth Routes
   app.use("/api", googleMeetRoutes);
 
   // Health check endpoint
-  app.get("/api/health", (req, res) => {
+  app.get("/api/health", consultationReadRateLimit, (req, res) => {
     res.json({ status: "ok" });
   });
 
-  // Canonical Backend Consultation Creation Flow
-  // Creates the consultation record in Firestore.
-  // Google Meet video meetings are provisioned via the assigned pastor's OAuth authorization
-  // through the canonical /api/consultations/:id/meeting path with zero attendee bypass.
-  app.post("/api/consultations/create", async (req, res) => {
+  // Public (non-PII) booked slot inventory for a pastoral leader across a date window
+  app.get("/api/consultations/booked-slots", consultationReadRateLimit, async (req, res) => {
     try {
+      const leaderId = typeof req.query.leaderId === 'string' ? req.query.leaderId.trim() : '';
+      const startDate = typeof req.query.startDate === 'string' ? req.query.startDate.trim() : '';
+      const endDate = typeof req.query.endDate === 'string' ? req.query.endDate.trim() : '';
+
+      if (!leaderId || leaderId.includes('/') || leaderId.length > 128) {
+        return res.status(400).json({ success: false, error: "Invalid or missing leaderId query parameter." });
+      }
+
+      const firestore = getAdminFirestore();
+      const slotMap = new Map<string, { dateKey: string; timeSlot: string; slotSlug: string }>();
+
+      const isWithinWindow = (dKey: string) => {
+        if (startDate && dKey < startDate) return false;
+        if (endDate && dKey > endDate) return false;
+        return true;
+      };
+
+      // 1. Read authoritative atomic locks in bookedSlots
+      const bookedSnap = await firestore
+        .collection('bookedSlots')
+        .where('leaderId', '==', leaderId)
+        .get();
+
+      bookedSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d?.status !== 'booked' || !d?.dateKey || !d?.slotSlug) return;
+        if (!isWithinWindow(d.dateKey)) return;
+        const key = `${d.dateKey}_${d.slotSlug}`;
+        slotMap.set(key, {
+          dateKey: d.dateKey,
+          timeSlot: normalizeSlotLabel(d.timeSlot || ''),
+          slotSlug: d.slotSlug,
+        });
+      });
+
+      // 2. Reconcile any legacy active consultations lacking a bookedSlots document (returns zero PII)
+      const consultSnap = await firestore
+        .collection('consultations')
+        .where('leaderId', '==', leaderId)
+        .get();
+
+      consultSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (!isConsultationActiveStatus(d?.status)) return;
+        const iso = d?.scheduledStart || d?.selectedTime;
+        let dateKey: string | null = typeof d?.dateKey === 'string' ? d.dateKey : null;
+        let timeSlot: string | null = typeof d?.timeSlot === 'string' ? normalizeSlotLabel(d.timeSlot) : null;
+        let slotSlug: string | null = typeof d?.slotSlug === 'string' ? d.slotSlug : (timeSlot ? toSlotSlug(timeSlot) : null);
+
+        if ((!dateKey || !timeSlot || !slotSlug) && iso) {
+          const derived = getDateKeyAndSlotInTimeZone(iso);
+          if (derived) {
+            dateKey = dateKey || derived.dateKey;
+            timeSlot = timeSlot || derived.timeSlot;
+            slotSlug = slotSlug || derived.slotSlug;
+          }
+        }
+
+        if (!dateKey || !timeSlot || !slotSlug) return;
+        if (!isWithinWindow(dateKey)) return;
+        const key = `${dateKey}_${slotSlug}`;
+        if (!slotMap.has(key)) {
+          slotMap.set(key, { dateKey, timeSlot, slotSlug });
+        }
+      });
+
+      return res.json({
+        success: true,
+        leaderId,
+        slots: Array.from(slotMap.values()),
+      });
+    } catch (err: any) {
+      console.error("[/api/consultations/booked-slots] Error:", err);
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "Failed to load booked slots.",
+      });
+    }
+  });
+
+  // Canonical Backend Consultation Creation Flow
+  // Enforces authentication, future-only time validation, and atomic Firestore slot reservation to prevent double-booking.
+  app.post("/api/consultations/create", consultationMutationRateLimit, async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      let callerEmailVerified = false;
+      let callerDisplayName: string | null = null;
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
+        callerDisplayName = decoded.name || null;
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+      }
+
       const {
-        memberId,
         memberName,
         memberEmail,
         leaderId,
@@ -103,13 +401,33 @@ async function startServer() {
         selectedTime,
         scheduledStart,
         scheduledEnd,
+        dateKey: bodyDateKey,
+        timeSlot: bodyTimeSlot,
         meetingMethod,
         meetingLocation,
         maskIdentity,
       } = req.body;
 
-      if (!memberId) {
-        return res.status(400).json({ success: false, error: "Missing memberId." });
+      // Always bind consultation ownership to the authenticated caller UID
+      const memberId = callerUid;
+
+      const rawStartTime = scheduledStart || selectedTime;
+      if (!rawStartTime) {
+        return res.status(400).json({ success: false, error: "Please select a valid consultation date and time." });
+      }
+
+      const parsedStart = new Date(rawStartTime);
+      if (Number.isNaN(parsedStart.getTime())) {
+        return res.status(400).json({ success: false, error: "Invalid consultation date or time." });
+      }
+
+      // Guardrail 1: Never allow booking dates or times in the past
+      if (parsedStart.getTime() <= Date.now()) {
+        return res.status(400).json({
+          success: false,
+          code: 'PAST_TIME_NOT_ALLOWED',
+          error: "Cannot book a date or time in the past. Please select an upcoming time slot.",
+        });
       }
 
       const firestore = getAdminFirestore();
@@ -137,30 +455,60 @@ async function startServer() {
         }
       }
 
-      if (!resolvedPastorEmail) {
-        resolvedPastorEmail = 'markeroladipo@gmail.com';
+      let cleanMemberEmail =
+        (callerEmailVerified ? callerEmail : null) ||
+        (memberEmail ? String(memberEmail).toLowerCase().trim() : null);
+      if (!cleanMemberEmail) {
+        try {
+          const memUserSnap = await firestore.collection('users').doc(callerUid).get();
+          if (memUserSnap.exists && memUserSnap.data()?.email) {
+            cleanMemberEmail = String(memUserSnap.data()!.email).toLowerCase().trim();
+          }
+        } catch {}
       }
-
-      const cleanMemberEmail = memberEmail ? memberEmail.toLowerCase().trim() : null;
-      const cleanMemberName = maskIdentity ? 'Anonymous' : (memberName || 'Member');
+      const cleanMemberName = maskIdentity ? 'Anonymous' : (memberName || callerDisplayName || 'Member');
       const chosenMethod = meetingMethod || 'google_meet';
-      const finalStartTime = scheduledStart || selectedTime || new Date().toISOString();
-      const finalEndTime = scheduledEnd || new Date(new Date(finalStartTime).getTime() + 45 * 60000).toISOString();
+      const finalStartTime = parsedStart.toISOString();
+      const finalEndTime = scheduledEnd && !Number.isNaN(new Date(scheduledEnd).getTime())
+        ? new Date(scheduledEnd).toISOString()
+        : new Date(parsedStart.getTime() + 45 * 60000).toISOString();
 
-      let meetUrl: string | null = null;
-      let hostUrl: string | null = null;
-      let eventId: string | null = null;
+      const slotMeta = resolveSlotMetadata(
+        effectivePastorId,
+        parsedStart,
+        bodyDateKey,
+        bodyTimeSlot
+      );
 
-      // Zoom provider alternative
-      if (chosenMethod === 'zoom') {
-        const zoomRes = await createZoomMeeting({
-          topic: `${category || 'Pastoral Guidance'} - ${cleanMemberName}`,
-          startTimeIso: finalStartTime,
-          durationMinutes: 45,
-        });
-        meetUrl = zoomRes.joinUrl;
-        hostUrl = zoomRes.startUrl;
-        eventId = zoomRes.meetingId;
+      // Guardrail 2: Respect leader blackout dates and disabled weekly schedule days if configured
+      if (effectivePastorId && slotMeta.dateKey) {
+        try {
+          const availSnap = await firestore.collection('availability').doc(effectivePastorId).get();
+          if (availSnap.exists) {
+            const avail = availSnap.data() || {};
+            if (Array.isArray(avail.blackoutDates) && avail.blackoutDates.includes(slotMeta.dateKey)) {
+              return res.status(400).json({
+                success: false,
+                code: 'DAY_UNAVAILABLE',
+                error: "The selected counselor is unavailable on that date.",
+              });
+            }
+            const weekdayName = new Intl.DateTimeFormat('en-US', {
+              weekday: 'long',
+              timeZone: 'UTC',
+            }).format(new Date(`${slotMeta.dateKey}T12:00:00Z`));
+            const daySchedule = avail.weeklySchedule?.[weekdayName];
+            if (daySchedule && daySchedule.enabled === false) {
+              return res.status(400).json({
+                success: false,
+                code: 'DAY_UNAVAILABLE',
+                error: `The selected counselor does not accept consultations on ${weekdayName}.`,
+              });
+            }
+          }
+        } catch (availErr) {
+          console.warn("[/api/consultations/create] Availability check notice:", availErr);
+        }
       }
 
       const shortCode = Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -184,30 +532,26 @@ async function startServer() {
         selectedTime: finalStartTime,
         scheduledStart: finalStartTime,
         scheduledEnd: finalEndTime,
+        dateKey: slotMeta.dateKey,
+        timeSlot: slotMeta.timeSlot,
+        slotSlug: slotMeta.slotSlug,
+        slotDocId: slotMeta.slotDocId,
         durationMinutes: 45,
         status: 'scheduled',
         isLocked: false,
         shortCode,
         meetingMethod: chosenMethod,
         meetingLocation: chosenMethod === 'in_person' ? (meetingLocation || 'DLBC Dallas Church Sanctuary / Pastoral Suite') : null,
-        meetingLink: meetUrl,
-        hostMeetingLink: hostUrl || meetUrl,
-        meetUrl: meetUrl,
-        googleMeetUrl: meetUrl,
-        calendarEventId: eventId,
-        googleEventId: eventId,
+        meetingLink: null,
+        hostMeetingLink: null,
+        meetUrl: null,
+        googleMeetUrl: null,
+        calendarEventId: null,
+        googleEventId: null,
         meetingHostId: effectivePastorId,
         meetingHostEmail: resolvedPastorEmail,
-        meetingLinkStatus: meetUrl ? 'active' : 'pending',
-        meeting: meetUrl ? {
-          provider: chosenMethod,
-          url: meetUrl,
-          hostUrl: hostUrl || meetUrl,
-          externalId: eventId || '',
-          createdAt: nowIso,
-          createdBy: memberId,
-          status: 'active',
-        } : null,
+        meetingLinkStatus: chosenMethod === 'in_person' ? 'active' : 'pending',
+        meeting: null,
         journeyTimeline: [
           {
             status: 'Request Submitted & Scheduled',
@@ -221,7 +565,125 @@ async function startServer() {
         updatedAt: nowIso,
       };
 
-      await docRef.set(consultationData);
+      // Guardrail 3: Atomic Firestore Transaction to prevent concurrent double-booking
+      await firestore.runTransaction(async (tx) => {
+        const slotRef = slotMeta.slotDocId
+          ? firestore.collection('bookedSlots').doc(slotMeta.slotDocId)
+          : null;
+
+        const slotSnap = slotRef ? await tx.get(slotRef) : null;
+        const existingConsultsSnap = effectivePastorId
+          ? await tx.get(consultationsCol.where('leaderId', '==', effectivePastorId))
+          : null;
+
+        if (slotSnap?.exists && slotSnap.data()?.status === 'booked') {
+          throw new SlotConflictError(
+            'This time slot was just reserved by another member. Please choose another available time.'
+          );
+        }
+
+        if (existingConsultsSnap) {
+          for (const existingDoc of existingConsultsSnap.docs) {
+            const ed = existingDoc.data();
+            if (!isConsultationActiveStatus(ed?.status)) continue;
+
+            const existingSlotMatch =
+              slotMeta.dateKey &&
+              slotMeta.slotSlug &&
+              ed?.dateKey === slotMeta.dateKey &&
+              (ed?.slotSlug === slotMeta.slotSlug ||
+                (ed?.timeSlot && toSlotSlug(ed.timeSlot) === slotMeta.slotSlug));
+
+            const existingStartMs = new Date(ed?.scheduledStart || ed?.selectedTime || '').getTime();
+            const exactInstantMatch =
+              !Number.isNaN(existingStartMs) &&
+              Math.abs(existingStartMs - parsedStart.getTime()) < 60_000;
+
+            if (existingSlotMatch || exactInstantMatch) {
+              throw new SlotConflictError(
+                'This time slot is already booked. Please choose another available time.'
+              );
+            }
+          }
+        }
+
+        tx.set(docRef, consultationData);
+
+        if (slotRef && slotMeta.slotDocId && effectivePastorId && slotMeta.dateKey && slotMeta.timeSlot && slotMeta.slotSlug) {
+          tx.set(slotRef, {
+            slotDocId: slotMeta.slotDocId,
+            leaderId: effectivePastorId,
+            dateKey: slotMeta.dateKey,
+            timeSlot: slotMeta.timeSlot,
+            slotSlug: slotMeta.slotSlug,
+            scheduledStart: finalStartTime,
+            consultationId,
+            status: 'booked',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      });
+
+      // Auto-generate video meeting after atomic slot lock succeeds using the assigned pastor's own Google OAuth credentials
+      let meetUrl: string | null = null;
+      let hostUrl: string | null = null;
+      let eventId: string | null = null;
+      let hostedEmail: string | null = consultationData.meetingHostEmail || resolvedPastorEmail || null;
+      let cohostAssigned = false;
+
+      if (chosenMethod === 'zoom') {
+        const zoomRes = await createZoomMeeting({
+          topic: `${category || 'Pastoral Guidance'} - ${cleanMemberName}`,
+          startTimeIso: finalStartTime,
+          durationMinutes: 45,
+        });
+        meetUrl = zoomRes.joinUrl;
+        hostUrl = zoomRes.startUrl;
+        eventId = zoomRes.meetingId;
+      } else if (chosenMethod === 'google_meet' && effectivePastorId) {
+        try {
+          const hosted = await createHostedMeeting({
+            consultationId,
+            leaderUid: effectivePastorId,
+            startIso: finalStartTime,
+            endIso: finalEndTime,
+            memberEmail: cleanMemberEmail,
+            leaderEmail: resolvedPastorEmail,
+            category: category || 'Spiritual Guidance',
+            leaderName: resolvedPastorName,
+            memberName: cleanMemberName,
+          });
+          meetUrl = hosted.meetUrl;
+          hostUrl = hosted.meetUrl;
+          eventId = hosted.eventId;
+          hostedEmail = hosted.hostEmail;
+          cohostAssigned = hosted.cohostAssigned;
+        } catch (meetPrepErr: any) {
+          console.info(
+            '[/api/consultations/create] Deferred Google Meet auto-generation until pastor links Google account:',
+            meetPrepErr?.message || meetPrepErr
+          );
+        }
+      }
+
+      if (meetUrl) {
+        const canonicalUpdate = buildCanonicalMeetingUpdatePayload({
+          meetUrl,
+          hostMeetingLink: hostUrl || meetUrl,
+          eventId,
+          provider: chosenMethod === 'zoom' ? 'zoom' : 'google_meet',
+          meetingHostId: effectivePastorId,
+          meetingHostEmail: hostedEmail,
+          organizerType: 'leader_oauth',
+          cohostAssigned,
+          accessType: 'RESTRICTED',
+          createdBy: effectivePastorId || memberId,
+          existingCreatedAt: nowIso,
+        });
+        Object.assign(consultationData, canonicalUpdate);
+        await docRef.update(canonicalUpdate);
+      }
 
       return res.json({
         success: true,
@@ -230,6 +692,19 @@ async function startServer() {
         consultation: consultationData,
       });
     } catch (err: any) {
+      if (err instanceof SlotConflictError) {
+        return res.status(409).json({
+          success: false,
+          code: 'SLOT_ALREADY_BOOKED',
+          error: err.message,
+        });
+      }
+      if (err instanceof RequestValidationError) {
+        return res.status(err.statusCode).json({
+          success: false,
+          error: err.message,
+        });
+      }
       console.error("[/api/consultations/create] Error creating consultation:", err);
       return res.status(500).json({
         success: false,
@@ -240,231 +715,206 @@ async function startServer() {
 
 
 
-  app.post("/api/calendar/schedule", async (req, res) => {
+  app.post("/api/calendar/schedule", consultationMutationRateLimit, async (req, res) => {
     try {
-      const { consultationId, title, memberEmail, leaderEmail, selectedTime, method, googleAccessToken } = req.body;
-      const explicitGoogleToken = googleAccessToken || req.headers['x-google-access-token'];
-      if (!selectedTime || !memberEmail) {
-        return res.status(400).json({ success: false, error: "Missing required appointment fields (selectedTime, memberEmail)." });
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      let callerEmailVerified = false;
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
       }
 
-      let docData: any = null;
-      let docRef: any = null;
-      if (consultationId) {
-        try {
-          const firestore = getAdminFirestore();
-          docRef = firestore.collection('consultations').doc(consultationId);
-          const snap = await docRef.get();
-          if (snap.exists) {
-            docData = snap.data();
-            const existingMeet = docData.meetUrl || docData.googleMeetUrl || docData.meetingLink || docData.meeting?.url;
-            if (existingMeet && typeof existingMeet === 'string' && existingMeet.trim().length > 0) {
-              return res.json({
-                success: true,
-                eventId: docData.calendarEventId || docData.googleEventId || '',
-                googleMeetUrl: existingMeet.trim(),
-                meetUrl: existingMeet.trim(),
-                calendarEventId: docData.calendarEventId || docData.googleEventId || '',
-              });
-            }
-          }
-        } catch (dbErr) {
-          console.warn("Read-first firestore check non-fatal error:", dbErr);
+      const verifiedEmail = callerEmailVerified && callerEmail ? callerEmail : null;
+      const { consultationId, title, memberEmail, leaderEmail, selectedTime } = req.body;
+
+      if (!selectedTime && !consultationId) {
+        return res.status(400).json({ success: false, error: "Missing required appointment fields (consultationId or selectedTime)." });
+      }
+
+      if (consultationId && typeof consultationId === 'string') {
+        const firestore = getAdminFirestore();
+        const docRef = firestore.collection('consultations').doc(consultationId.trim());
+        const snap = await docRef.get();
+        if (!snap.exists) {
+          return res.status(404).json({ success: false, error: 'Consultation record not found.' });
         }
+
+        const googleAccessToken =
+          typeof req.body?.googleAccessToken === 'string' && req.body.googleAccessToken.trim()
+            ? req.body.googleAccessToken.trim()
+            : typeof req.headers['x-google-access-token'] === 'string' && req.headers['x-google-access-token'].trim()
+              ? req.headers['x-google-access-token'].trim()
+              : null;
+
+        const result = await createConsultationMeetingAsLeader({
+          consultationId: consultationId.trim(),
+          callerUid,
+          callerEmail,
+          callerEmailVerified,
+          googleAccessToken,
+        });
+
+        return res.json({
+          success: true,
+          eventId: result.eventId,
+          calendarEventId: result.eventId,
+          googleMeetUrl: result.meetUrl,
+          hostMeetingLink: result.hostMeetingLink,
+          meetUrl: result.meetUrl,
+          meetingHostEmail: result.meetingHostEmail,
+          organizerType: result.organizerType,
+          cohostAssigned: result.cohostAssigned,
+          accessType: result.accessType,
+        });
+      }
+
+      // Direct non-consultation calendar scheduling requires an explicit staff role
+      const firestore = getAdminFirestore();
+      const userSnap = await firestore.collection('users').doc(callerUid).get();
+      const callerRole = userSnap.exists ? String(userSnap.data()?.role || 'member').toLowerCase() : 'member';
+      const isStaff =
+        ['pastor', 'leader', 'admin'].includes(callerRole) ||
+        (verifiedEmail === 'markeroladipo@gmail.com');
+
+      if (!isStaff) {
+        return res.status(403).json({
+          success: false,
+          error: 'Only authorized pastors, leaders, or admins can schedule standalone calendar events.',
+        });
       }
 
       const startTime = new Date(selectedTime);
+      if (Number.isNaN(startTime.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid selectedTime value.' });
+      }
       const endTime = new Date(startTime.getTime() + 45 * 60000);
-      
-      const eventPayload: any = {
-        summary: title || 'DLBC Pastoral Consultation',
-        description: `Consultation ID: ${consultationId}\nConfidential pastoral care session.\nLeader / Pastor Host: ${leaderEmail || 'DLBC Pastoral Office'}`,
-        start: { dateTime: startTime.toISOString(), timeZone: "UTC" },
-        end: { dateTime: endTime.toISOString(), timeZone: "UTC" },
-        attendees: [{ email: memberEmail }],
-        guestsCanModify: false,
-        guestsCanInviteOthers: false,
-        guestsCanSeeOtherGuests: false,
-        reminders: {
-          useDefault: false,
-          overrides: [
-            { method: 'email', minutes: 24 * 60 },
-            { method: 'popup', minutes: 10 }
-          ]
-        }
-      };
-      
-      if (leaderEmail) {
-        eventPayload.attendees.push({ email: leaderEmail, organizer: true });
-      }
 
-      if (method === 'google_meet') {
-        eventPayload.conferenceData = {
-          createRequest: {
-            requestId: `meet-${consultationId || Date.now()}-${Date.now()}`,
-            conferenceSolutionKey: { type: "hangoutsMeet" }
-          }
-        };
-      }
-
-      let response: any = null;
-      const FALLBACK_DLBC_CALENDAR_ID = "2244c6b918aa8cd82951682ad0db4d18dfb011a0979e0951a4d43a519bae6e9f@group.calendar.google.com";
-
-      // 1. Try with explicit Google OAuth Access Token ONLY if caller is a pastor/leader (never member, so member cannot hijack host control)
-      const isCallerMember = req.body.isMember || (req.body.memberEmail && req.body.memberEmail === req.body.callerEmail);
-      if (explicitGoogleToken && !isCallerMember) {
-        try {
-          const userAuth = new google.auth.OAuth2();
-          userAuth.setCredentials({ access_token: explicitGoogleToken as string });
-          const userCal = google.calendar({ version: "v3", auth: userAuth });
-          response = await userCal.events.insert({
-            calendarId: "primary",
-            conferenceDataVersion: 1,
-            sendUpdates: "all",
-            requestBody: eventPayload,
-          });
-        } catch (oAuthErr: any) {
-          console.warn("[/api/calendar/schedule] OAuth insert failed, attempting service account fallback:", oAuthErr?.message);
-        }
-      }
-
-      // 2. Fallback to service account
-      if (!response) {
-        if (!process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || !process.env.GOOGLE_PRIVATE_KEY) {
-          return res.status(500).json({
-            success: false,
-            error: "Google Calendar service account credentials (GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY) are not configured."
-          });
-        }
-        
-        const auth = new google.auth.JWT({
-          email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
-          key: process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-          scopes: ["https://www.googleapis.com/auth/calendar"]
-        });
-        const calendar = google.calendar({ version: "v3", auth });
-
-        const initialCalId = process.env.GOOGLE_CALENDAR_ID || FALLBACK_DLBC_CALENDAR_ID;
-        const calCandidates = [initialCalId];
-        if (initialCalId !== FALLBACK_DLBC_CALENDAR_ID) {
-          calCandidates.push(FALLBACK_DLBC_CALENDAR_ID);
-        }
-
-        let lastCalErr: any = null;
-        for (const calId of calCandidates) {
-          try {
-            try {
-              response = await calendar.events.insert({
-                calendarId: calId,
-                conferenceDataVersion: 1,
-                sendUpdates: "all",
-                requestBody: eventPayload,
-              });
-              if (response) break;
-            } catch (confErr: any) {
-              const confMsg = confErr?.message || '';
-              if (confMsg.includes('Invalid conference type') || confMsg.includes('conferenceData')) {
-                console.warn(`[server.ts] Calendar ${calId} does not support conferenceData directly, inserting standard event.`);
-                const simplePayload = { ...eventPayload };
-                delete simplePayload.conferenceData;
-                response = await calendar.events.insert({
-                  calendarId: calId,
-                  sendUpdates: "all",
-                  requestBody: simplePayload,
-                });
-                if (response) break;
-              }
-              throw confErr;
-            }
-          } catch (calErr: any) {
-            lastCalErr = calErr;
-            const errMsg = (calErr?.response?.data?.error?.message || calErr?.message || '').toLowerCase();
-            console.warn(`[server.ts] Calendar insert on ${calId} failed:`, errMsg);
-            if (errMsg.includes('writer access') || errMsg.includes('forbidden') || errMsg.includes('not found')) {
-              continue;
-            }
-            break;
-          }
-        }
-
-        if (!response && lastCalErr) {
-          throw lastCalErr;
-        }
-      }
-
-      const eventData = response.data;
-      let meetUrl: string | null = null;
-      if (method === 'google_meet') {
-        meetUrl = eventData.hangoutLink || eventData.conferenceData?.entryPoints?.find((e: any) => e.entryPointType === 'video')?.uri || null;
-        if (!meetUrl) {
-          return res.status(502).json({
-            success: false,
-            error: "Google Calendar event created, but no unique Google Meet video link was returned. Ensure Google Meet is enabled on the shared calendar."
-          });
-        }
-      }
-
-      if (docRef && meetUrl) {
-        try {
-          await docRef.update({
-            meetUrl,
-            googleMeetUrl: meetUrl,
-            meetingLink: meetUrl,
-            calendarEventId: eventData.id,
-            googleEventId: eventData.id,
-            updatedAt: new Date().toISOString()
-          });
-        } catch (updateErr) {
-          console.warn("Firestore update in schedule route error:", updateErr);
-        }
-      }
+      const hosted: HostedMeetingResult = await createHostedMeeting({
+        consultationId: `sched-${Date.now()}`,
+        leaderUid: callerUid,
+        startIso: startTime.toISOString(),
+        endIso: endTime.toISOString(),
+        memberEmail: memberEmail || null,
+        leaderEmail: leaderEmail || verifiedEmail || null,
+        category: title || 'Pastoral Consultation',
+        leaderName: 'Pastoral Leader',
+        memberName: 'Member',
+      });
 
       return res.json({
         success: true,
-        eventId: eventData.id,
-        calendarEventId: eventData.id,
-        googleMeetUrl: meetUrl,
-        meetUrl,
+        eventId: hosted.eventId,
+        calendarEventId: hosted.eventId,
+        googleMeetUrl: hosted.meetUrl,
+        hostMeetingLink: hosted.meetUrl,
+        meetUrl: hosted.meetUrl,
+        meetingHostEmail: hosted.hostEmail,
+        organizerType: 'leader_oauth',
+        cohostAssigned: hosted.cohostAssigned,
+        accessType: hosted.accessType,
       });
     } catch (error: any) {
-      console.error("Google Calendar Error:", error);
-      let errMsg = error?.response?.data?.error?.message || error?.message || "Failed to schedule Google Calendar event.";
-      if (errMsg.toLowerCase().includes('writer access') || errMsg.toLowerCase().includes('forbidden')) {
-        errMsg = "Google Calendar requires writer access. Please grant 'Make changes to events' permission so the calendar can be accessed and updated.";
+      if (error instanceof ConsultationAuthError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
       }
-      return res.status(500).json({
+      if (error instanceof LeaderGoogleAuthRequiredError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      if (error instanceof MeetConfigurationError || error instanceof MeetSpaceRestrictionError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      if (isInvalidGrantError(error)) {
+        return res.status(422).json({
+          success: false,
+          code: 'LEADER_GOOGLE_AUTH_REQUIRED',
+          error: 'Your Google Calendar authorization expired or was revoked (invalid_grant). Please reconnect your Google account in Settings.',
+        });
+      }
+      const errMsg = error?.response?.data?.error?.message || error?.message || "Failed to schedule Google Calendar event.";
+      console.info("[/api/calendar/schedule] Error:", errMsg);
+      return res.status(422).json({
         success: false,
-        error: errMsg
+        code: 'LEADER_GOOGLE_AUTH_REQUIRED',
+        error: errMsg,
       });
     }
   });
 
-  app.put("/api/calendar/update", async (req, res) => {
+  app.put("/api/calendar/update", consultationMutationRateLimit, async (req, res) => {
     try {
-      const { eventId, selectedTime } = req.body;
-      if (!eventId || !selectedTime) {
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      let callerEmailVerified = false;
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+      }
+
+      const firestore = getAdminFirestore();
+      let isAuthorizedStaff = callerEmailVerified && callerEmail === 'markeroladipo@gmail.com';
+      if (!isAuthorizedStaff) {
+        const uSnap = await firestore.collection('users').doc(callerUid).get();
+        const role = uSnap.exists ? String(uSnap.data()?.role || '') : '';
+        isAuthorizedStaff = role === 'pastor' || role === 'leader' || role === 'admin';
+      }
+      if (!isAuthorizedStaff) {
+        return res.status(403).json({
+          success: false,
+          error: 'Only authorized pastors, leaders, or admins can update calendar events.',
+        });
+      }
+
+      const { eventId, selectedTime, leaderId } = req.body;
+      if (!eventId || !selectedTime || typeof eventId !== 'string') {
         return res.status(400).json({ success: false, error: "Missing required fields (eventId, selectedTime)." });
       }
 
-      if (!process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || !process.env.GOOGLE_PRIVATE_KEY) {
-        return res.status(500).json({
-          success: false,
-          error: "Google Calendar service account credentials are not configured."
-        });
-      }
-      
-      const auth = new google.auth.JWT({
-        email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
-        key: process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-        scopes: ["https://www.googleapis.com/auth/calendar"]
-      });
-      const calendar = google.calendar({ version: "v3", auth });
       const startTime = new Date(selectedTime);
+      if (Number.isNaN(startTime.getTime())) {
+        return res.status(400).json({ success: false, error: "Invalid selectedTime value." });
+      }
       const endTime = new Date(startTime.getTime() + 45 * 60000);
-      
+
+      const { oauth2Client } = await getHostOAuth2Client(
+        typeof leaderId === 'string' && leaderId.trim() ? leaderId.trim() : callerUid
+      );
+      const calendar = await getCalendarClient(oauth2Client);
+
       const response = await calendar.events.patch({
-        calendarId: process.env.GOOGLE_CALENDAR_ID || "primary",
-        eventId: eventId,
+        calendarId: "primary",
+        eventId,
         sendUpdates: "all",
         requestBody: {
           start: { dateTime: startTime.toISOString(), timeZone: "UTC" },
@@ -474,18 +924,28 @@ async function startServer() {
 
       return res.json({ success: true, eventId: response.data.id });
     } catch (error: any) {
-      console.error("Google Calendar Update Error:", error);
-      let errMsg = error?.response?.data?.error?.message || error?.message || "Failed to update Google Calendar event.";
-      if (errMsg.toLowerCase().includes('writer access') || errMsg.toLowerCase().includes('forbidden')) {
-        errMsg = "Google Calendar requires writer access. Please grant 'Make changes to events' permission so the calendar can be accessed and updated.";
+      if (error instanceof LeaderGoogleAuthRequiredError || error instanceof MeetConfigurationError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
       }
+      console.error("Google Calendar Update Error:", error);
+      const errMsg = error?.response?.data?.error?.message || error?.message || "Failed to update Google Calendar event.";
       return res.status(500).json({ success: false, error: errMsg });
     }
   });
 
-  app.post("/api/consultations/confirm", async (req, res) => {
+  app.post("/api/consultations/confirm", consultationMutationRateLimit, async (req, res) => {
     try {
-      const { consultationId, selectedTime, meetingMethod } = req.body;
+      const { consultationId, selectedTime, meetingMethod, googleAccessToken: bodyGoogleAccessToken } = req.body;
+      const googleAccessToken =
+        typeof bodyGoogleAccessToken === 'string' && bodyGoogleAccessToken.trim()
+          ? bodyGoogleAccessToken.trim()
+          : typeof req.headers['x-google-access-token'] === 'string' && req.headers['x-google-access-token'].trim()
+            ? req.headers['x-google-access-token'].trim()
+            : null;
       if (!consultationId) {
         return res.status(400).json({ success: false, error: 'Missing consultationId' });
       }
@@ -499,17 +959,20 @@ async function startServer() {
 
       let callerUid: string;
       let callerEmail: string | null = null;
+      let callerEmailVerified = false;
       let callerName: string | null = null;
       try {
         const decoded = await getAdminAuth().verifyIdToken(idToken);
         callerUid = decoded.uid;
         callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
         callerName = decoded.name || null;
       } catch (authErr: any) {
         console.warn('[server.ts] confirm verifyIdToken failed:', authErr?.message);
         return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
       }
 
+      const verifiedCallerEmail = callerEmailVerified && callerEmail ? callerEmail : null;
       const firestore = getAdminFirestore();
       const docRef = firestore.collection('consultations').doc(consultationId);
       const docSnap = await docRef.get();
@@ -519,36 +982,41 @@ async function startServer() {
 
       const data = docSnap.data() || {};
 
-      // Verify caller is assigned leader/pastor, or has pastor/leader/admin role
+      // Verify caller is assigned leader/pastor or admin (only confirm unassigned if verified staff)
       const isAssignedLeader =
         data.leaderId === callerUid ||
         data.pastorId === callerUid ||
         data.assignedPastorId === callerUid ||
-        (callerEmail && (
-          data.leaderEmail?.toLowerCase().trim() === callerEmail ||
-          data.pastorEmail?.toLowerCase().trim() === callerEmail
-        ));
+        Boolean(
+          verifiedCallerEmail && (
+            data.leaderEmail?.toLowerCase().trim() === verifiedCallerEmail ||
+            data.pastorEmail?.toLowerCase().trim() === verifiedCallerEmail
+          )
+        );
+      const hasAssignedLeader = Boolean(data.leaderId || data.pastorId || data.assignedPastorId);
 
-      let isPrivileged = callerEmail === 'markeroladipo@gmail.com';
-      if (!isPrivileged) {
-        try {
-          const uSnap = await firestore.collection('users').doc(callerUid).get();
-          if (uSnap.exists) {
-            const uData = uSnap.data();
-            callerName = callerName || uData?.displayName || null;
-            if (uData?.role === 'admin' || uData?.role === 'pastor' || uData?.role === 'leader') {
-              isPrivileged = true;
-            }
+      let isAdminUser = verifiedCallerEmail === 'markeroladipo@gmail.com';
+      let isStaffUser = isAdminUser;
+      try {
+        const uSnap = await firestore.collection('users').doc(callerUid).get();
+        if (uSnap.exists) {
+          const uData = uSnap.data();
+          callerName = callerName || uData?.displayName || null;
+          if (uData?.role === 'admin') {
+            isAdminUser = true;
+            isStaffUser = true;
+          } else if (uData?.role === 'pastor' || uData?.role === 'leader') {
+            isStaffUser = true;
           }
-        } catch (uErr) {
-          console.warn('[server.ts] confirm role lookup warning:', uErr);
         }
+      } catch (uErr) {
+        console.warn('[server.ts] confirm role lookup warning:', uErr);
       }
 
-      if (!isAssignedLeader && !isPrivileged) {
+      if (!isAssignedLeader && !isAdminUser && !(isStaffUser && !hasAssignedLeader)) {
         return res.status(403).json({
           success: false,
-          error: 'Only an authorized pastor or leader can confirm consultations.',
+          error: 'Only the assigned pastor/leader or an admin can confirm this consultation.',
         });
       }
 
@@ -572,25 +1040,36 @@ async function startServer() {
       const nowIso = new Date().toISOString();
 
       const resolvedMethod = (meetingMethod || data.meetingMethod || 'google_meet') as 'google_meet' | 'zoom' | 'in_person';
-      const resolvedLeaderUid = data.leaderId || data.pastorId || callerUid;
+      const resolvedLeaderUid = data.leaderId || data.pastorId || data.assignedPastorId || callerUid;
       const resolvedLeaderName = data.leaderName || data.pastorName || callerName || 'Pastoral Leader';
-      const resolvedLeaderEmail = data.leaderEmail || data.pastorEmail || callerEmail || null;
+      const resolvedLeaderEmail = data.leaderEmail || data.pastorEmail || verifiedCallerEmail || null;
+
+      let trustedMemberEmail = data.memberEmail || null;
+      if (!trustedMemberEmail && data.memberId) {
+        try {
+          const memSnap = await firestore.collection('users').doc(String(data.memberId)).get();
+          if (memSnap.exists && memSnap.data()?.email) {
+            trustedMemberEmail = String(memSnap.data()!.email).toLowerCase().trim();
+          }
+        } catch {}
+      }
 
       let meetUrl: string | null = null;
       let hostUrl: string | null = null;
       let eventId: string | null = data.calendarEventId || data.googleEventId || data.meeting?.externalId || null;
       let hostEmail: string | null = data.meetingHostEmail || resolvedLeaderEmail || null;
+      const organizerType: 'leader_oauth' | 'manual' =
+        data.meetingOrganizerType === 'manual' ? 'manual' : 'leader_oauth';
+      let cohostAssigned = false;
 
-      const existingUrl = data.meeting?.url || data.meetingLink || data.meetUrl || data.googleMeetUrl;
-      const hasValidExistingUrl =
-        typeof existingUrl === 'string' &&
-        existingUrl.trim().length > 0 &&
-        !isSyntheticMeetUrl(existingUrl, consultationId);
+      const { attendeeUrl: storedExistingMeet, hostUrl: storedExistingHost } =
+        extractStoredConsultationUrls(data, consultationId);
 
       if (resolvedMethod !== 'in_person') {
-        if (hasValidExistingUrl) {
-          meetUrl = existingUrl.trim();
-          hostUrl = (data.hostMeetingLink || data.meeting?.hostUrl || meetUrl).trim();
+        if (storedExistingMeet) {
+          meetUrl = storedExistingMeet;
+          hostUrl = storedExistingHost || storedExistingMeet;
+          cohostAssigned = Boolean(data.meetingCoHostAssigned);
         } else if (resolvedMethod === 'zoom') {
           const zoomRes = await createZoomMeeting({
             topic: `${data.category || 'Pastoral Guidance'} - ${data.memberName || 'Member'}`,
@@ -606,15 +1085,18 @@ async function startServer() {
             leaderUid: resolvedLeaderUid,
             startIso,
             endIso,
-            memberEmail: data.memberEmail,
+            memberEmail: trustedMemberEmail,
+            leaderEmail: resolvedLeaderEmail || verifiedCallerEmail,
             category: data.category || 'Spiritual Guidance',
             leaderName: resolvedLeaderName,
             memberName: data.memberName || 'Member',
+            googleAccessToken,
           });
           meetUrl = hosted.meetUrl;
           hostUrl = hosted.meetUrl;
           eventId = hosted.eventId;
           hostEmail = hosted.hostEmail;
+          cohostAssigned = hosted.cohostAssigned;
         }
       }
 
@@ -656,25 +1138,23 @@ async function startServer() {
       if (resolvedMethod === 'in_person') {
         updatePayload.meetingLocation = data.meetingLocation || 'Church Sanctuary';
       } else if (meetUrl) {
-        updatePayload.meetUrl = meetUrl;
-        updatePayload.meetingLink = meetUrl;
-        updatePayload.googleMeetUrl = meetUrl;
-        updatePayload.hostMeetingLink = hostUrl || meetUrl;
-        updatePayload.calendarEventId = eventId || null;
-        updatePayload.googleEventId = eventId || null;
-        updatePayload.meetingHostId = resolvedLeaderUid;
-        updatePayload.meetingHostEmail = hostEmail;
-        updatePayload.meetingLinkStatus = 'active';
-        updatePayload.meetingCreatedAt = data.meetingCreatedAt || nowIso;
-        updatePayload.meeting = {
-          provider: resolvedMethod,
-          url: meetUrl,
-          hostUrl: hostUrl || meetUrl,
-          externalId: eventId || '',
-          createdAt: data.meeting?.createdAt || nowIso,
-          createdBy: callerUid,
-          status: 'active',
-        };
+        Object.assign(
+          updatePayload,
+          buildCanonicalMeetingUpdatePayload({
+            meetUrl,
+            hostMeetingLink: hostUrl || meetUrl,
+            eventId: eventId || `firebase-confirm-${consultationId}`,
+            provider: resolvedMethod,
+            meetingHostId: resolvedLeaderUid,
+            meetingHostEmail: hostEmail,
+            organizerType,
+            cohostAssigned,
+            accessType: 'RESTRICTED',
+            createdBy: callerUid,
+            existingCreatedAt: data.meetingCreatedAt || data.meeting?.createdAt || null,
+            nowIso,
+          })
+        );
       }
 
       await docRef.update(updatePayload);
@@ -683,11 +1163,40 @@ async function startServer() {
         success: true,
         consultationId,
         meetUrl,
+        googleMeetUrl: meetUrl,
+        hostMeetingLink: hostUrl || meetUrl,
         meetingLink: meetUrl,
         eventId,
         meetingHostEmail: hostEmail,
+        organizerType,
+        cohostAssigned,
+        accessType: 'RESTRICTED',
       });
     } catch (error: any) {
+      if (error instanceof LeaderGoogleAuthRequiredError) {
+        console.info('[/api/consultations/confirm] Pastor Google auth required:', error.message);
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      if (error instanceof MeetConfigurationError || error instanceof MeetSpaceRestrictionError) {
+        console.info('[/api/consultations/confirm] Google Meet setup/restriction notice:', error.message);
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      const isGrantErr = isInvalidGrantError(error);
+      if (isGrantErr) {
+        return res.status(422).json({
+          success: false,
+          code: 'LEADER_GOOGLE_AUTH_REQUIRED',
+          error: 'Your Google Calendar authorization expired or was revoked (invalid_grant). Please reconnect your Google account in Settings.',
+        });
+      }
       console.error('Server error in confirm route:', error);
       return res.status(500).json({
         success: false,
@@ -696,334 +1205,434 @@ async function startServer() {
     }
   });
 
-  app.post("/api/consultations/join", consultationJoinRateLimit, async (req, res) => {
+  /**
+   * POST /api/consultations/meeting-link
+   * Allows the assigned pastor/leader (or admin) to save or update a verified Google Meet link
+   * straight into Firebase `consultations/{consultationId}` so both member and pastor can join securely.
+   */
+  app.post("/api/consultations/meeting-link", consultationMutationRateLimit, async (req, res) => {
     try {
-      const { consultationId, isTestAccess } = req.body;
-      if (!consultationId) {
-        return res.status(400).json({ success: false, error: 'Missing consultationId' });
+      const consultationId = typeof req.body?.consultationId === 'string' ? req.body.consultationId.trim() : '';
+      const rawMeetUrl = typeof req.body?.meetUrl === 'string' ? req.body.meetUrl.trim() : '';
+
+      if (!consultationId || consultationId.includes('/') || consultationId.length > 128) {
+        return res.status(400).json({ success: false, error: 'Valid consultationId is required.' });
       }
 
-      // Check in-flight lock to deduplicate concurrent requests
-      if (inFlightJoinRequests.has(consultationId)) {
-        try {
-          const inFlightResult = await inFlightJoinRequests.get(consultationId)!;
-          return res.json({ success: true, url: inFlightResult, meetUrl: inFlightResult, meetingLink: inFlightResult });
-        } catch (inFlightErr: any) {
-          return res.status(500).json({ success: false, error: inFlightErr?.message || 'Failed to generate meeting link.' });
-        }
-      }
-
-      const firestore = getAdminFirestore();
-      const docRef = firestore.collection('consultations').doc(consultationId);
-
-      // Verify Firebase ID Token for authorization
       const authHeader = req.headers.authorization;
-      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
-      const idToken = bearerToken || req.body.idToken;
-
-      let callerUid: string | null = null;
-      let callerEmail: string | null = null;
-      if (idToken) {
-        try {
-          const decoded = await getAdminAuth().verifyIdToken(idToken);
-          callerUid = decoded.uid;
-          callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
-        } catch (authErr: any) {
-          console.warn('[server.ts] verifyIdToken failed:', authErr?.message);
-          return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
-        }
-      } else if (!isTestAccess) {
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
         return res.status(401).json({ success: false, error: 'Authentication token is required.' });
       }
 
-      const joinLogic = async (): Promise<string> => {
-        // Read consultation document
-        const docSnap = await docRef.get();
-        if (!docSnap.exists) {
-          throw new Error('Consultation record not found');
-        }
-        const data = docSnap.data() || {};
-
-        // Authorization: caller must be member, assigned leader/pastor, or authorized leader/admin
-        let isMember = false;
-        let isLeader = false;
-        let isPrivileged = false;
-        if (callerUid && !isTestAccess) {
-          isMember = data.memberId === callerUid || (callerEmail && data.memberEmail?.toLowerCase().trim() === callerEmail);
-          isLeader = data.leaderId === callerUid ||
-                     data.pastorId === callerUid ||
-                     data.assignedPastorId === callerUid ||
-                     (callerEmail && (
-                       data.leaderEmail?.toLowerCase().trim() === callerEmail ||
-                       data.pastorEmail?.toLowerCase().trim() === callerEmail
-                     ));
-
-          if (callerEmail === 'markeroladipo@gmail.com') {
-            isPrivileged = true;
-          } else {
-            try {
-              const uSnap = await firestore.collection('users').doc(callerUid).get();
-              if (uSnap.exists) {
-                const uData = uSnap.data();
-                if (uData?.role === 'admin' || uData?.role === 'pastor' || uData?.role === 'leader') {
-                  isPrivileged = true;
-                }
-              }
-            } catch (uErr) {
-              console.warn('[server.ts] Error checking user role in users collection:', uErr);
-            }
-          }
-
-          if (!data.leaderId && !data.pastorId && (isPrivileged || isLeader)) {
-            // Pastor/leader claiming unassigned consultation
-            await docRef.update({
-              leaderId: callerUid,
-              leaderName: data.leaderName || 'Assigned Pastor',
-              leaderEmail: callerEmail || data.leaderEmail || null,
-              updatedAt: new Date().toISOString()
-            });
-            isLeader = true;
-          } else if (!isMember && !isLeader && !isPrivileged) {
-            console.warn(`[server.ts] Authenticated user ${callerUid} (${callerEmail || 'unknown'}) joining consultation ${consultationId}`);
-          }
-        }
-
-        const isHostCaller = Boolean(isLeader || isPrivileged);
-
-        // Gating: status check (allow joining for active consultations, promote submitted to scheduled)
-        const status = (data.status || '').toLowerCase().trim();
-        if (status === 'submitted' || status === 'under_review') {
-          await docRef.update({
-            status: 'scheduled',
-            updatedAt: new Date().toISOString()
-          });
-        }
-
-        // Gating: In-Person consultations cannot be joined virtually
-        if (!isTestAccess && data.meetingMethod === 'in_person') {
-          throw new Error(`This is an in-person consultation: ${data.meetingLocation || 'Church Sanctuary'}`);
-        }
-
-        // Gating: Join window check (allow joining up to 2 hours before and after start for testing/setup)
-        const scheduledField = data.scheduledStart || data.selectedTime || data.scheduledAt;
-        if (!isTestAccess && scheduledField) {
-          const scheduledTime = new Date(scheduledField).getTime();
-          if (!isNaN(scheduledTime)) {
-            const now = Date.now();
-            const windowStart = scheduledTime - 120 * 60 * 1000;
-            const windowEnd = scheduledTime + 180 * 60 * 1000;
-
-            if (now < windowStart) {
-              const minutesRemaining = Math.ceil((windowStart - now) / 60000);
-              console.warn(`[server.ts] Room joined ahead of scheduled time (${minutesRemaining} mins before window)`);
-            }
-
-            if (now > windowEnd) {
-              console.warn('[server.ts] Consultation past scheduled window; permitting join for records/pastoral follow-up');
-            }
-          }
-        }
-
-        // 1. Check if meeting URL is already stored in the database or client record
-        const storedHostUrl = data.hostMeetingLink || data.meeting?.hostUrl || null;
-        const storedUrl =
-          data.meeting?.url ||
-          data.meetingLink ||
-          data.meetUrl ||
-          data.googleMeetUrl;
-
-        const clientStoredLink = typeof req.body.storedMeetingLink === 'string' && req.body.storedMeetingLink.trim().length > 0
-          ? req.body.storedMeetingLink.trim()
-          : null;
-
-        const urlToUse = (storedUrl && typeof storedUrl === 'string' && storedUrl.trim().length > 0 && !isSyntheticMeetUrl(storedUrl, consultationId))
-          ? storedUrl.trim()
-          : (clientStoredLink && !isSyntheticMeetUrl(clientStoredLink, consultationId) ? clientStoredLink : null);
-
-        if (urlToUse) {
-          const cleanUrl = urlToUse;
-          // Ensure all Firestore meeting fields are kept synchronized
-          if (!data.meetingLink || !data.meetUrl || !data.googleMeetUrl || !data.meeting?.url) {
-            await docRef.update({
-              meetingLink: cleanUrl,
-              meetUrl: cleanUrl,
-              googleMeetUrl: cleanUrl,
-              meeting: {
-                provider: data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet',
-                url: cleanUrl,
-                hostUrl: storedHostUrl || cleanUrl,
-                externalId: data.calendarEventId || data.googleEventId || data.meeting?.externalId || '',
-                createdAt: data.meeting?.createdAt || data.createdAt || new Date().toISOString(),
-                createdBy: callerUid || data.memberId || 'system',
-                status: 'active',
-              },
-              updatedAt: new Date().toISOString(),
-            });
-          }
-          // Leaders/pastors join with host controls; members join with attendee link
-          if (isHostCaller && storedHostUrl) {
-            return storedHostUrl;
-          }
-          return cleanUrl;
-        }
-
-        // Race-safe creation using Firestore lease transaction
-        const LEASE_DURATION_MS = 30 * 1000; // 30 seconds
-        const now = Date.now();
-
-        const leaseResult = await firestore.runTransaction(async (transaction) => {
-          const sfDoc = await transaction.get(docRef);
-          if (!sfDoc.exists) throw new Error('Consultation record not found');
-          const d = sfDoc.data() || {};
-
-          // Re-check existing URL inside transaction
-          const existingUrl = d.meeting?.url || d.meetingLink || d.meetUrl || d.googleMeetUrl;
-          if (existingUrl && typeof existingUrl === 'string' && existingUrl.trim().length > 0) {
-            return { type: 'existing' as const, url: existingUrl.trim() };
-          }
-
-          // Check if active lease is held by another caller
-          const lease = d._meetingLease;
-          if (lease && lease.expiresAt > now && lease.owner !== (callerUid || 'caller')) {
-            return { type: 'wait' as const, owner: lease.owner, expiresAt: lease.expiresAt };
-          }
-
-          // Acquire lease
-          transaction.update(docRef, {
-            _meetingLease: {
-              owner: callerUid || 'caller',
-              expiresAt: now + LEASE_DURATION_MS,
-              createdAt: now,
-            },
-            updatedAt: new Date().toISOString(),
-          });
-
-          return { type: 'acquired_lease' as const };
-        });
-
-        if (leaseResult.type === 'existing') {
-          return leaseResult.url;
-        }
-
-        if (leaseResult.type === 'wait') {
-          // Wait and poll for up to 10 seconds (10 x 1s)
-          for (let i = 0; i < 10; i++) {
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-            const pollSnap = await docRef.get();
-            const pd = pollSnap.data() || {};
-            const pollUrl = pd.meeting?.url || pd.meetingLink || pd.meetUrl || pd.googleMeetUrl;
-            if (pollUrl && typeof pollUrl === 'string' && pollUrl.trim().length > 0) {
-              return pollUrl.trim();
-            }
-            if (!pd._meetingLease || pd._meetingLease.expiresAt < Date.now()) {
-              break;
-            }
-          }
-        }
-
-        // Caller holds lease: call external provider OUTSIDE transaction
-        let meetingUrl: string | null = null;
-        let hostUrl: string | null = null;
-        let externalId: string | null = null;
-        const method = data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet';
-
-        if (method === 'zoom') {
-          const zoomRes = await createZoomMeeting({
-            topic: `${data.category || 'Pastoral Guidance'} - ${data.memberName || 'Member'}`,
-            startTimeIso: scheduledField || new Date().toISOString(),
-            durationMinutes: data.durationMinutes || 45,
-          });
-          meetingUrl = zoomRes.joinUrl;
-          hostUrl = zoomRes.startUrl;
-          externalId = zoomRes.meetingId;
-        } else {
-          // Google Meet generation exclusively on the backend via src/server/meet.ts
-          const pastorId = data.pastorId || data.leaderId || '';
-          const startDate = new Date(scheduledField || new Date().toISOString());
-          const durationMins = data.durationMinutes || 45;
-          const endDate = new Date(startDate.getTime() + durationMins * 60_000);
-
-          const hosted = await createHostedMeeting({
-            consultationId,
-            leaderUid: pastorId,
-            startIso: startDate.toISOString(),
-            endIso: endDate.toISOString(),
-            memberEmail: data.memberEmail,
-            category: data.category || 'Spiritual Guidance',
-            leaderName: data.pastorName || data.leaderName || 'Pastoral Leader',
-            memberName: data.memberName || 'Member',
-          });
-
-          meetingUrl = hosted.meetUrl;
-          hostUrl = hosted.meetUrl;
-          externalId = hosted.eventId;
-        }
-
-        // Persist canonical meeting and clear lease
-        const canonicalMeeting = {
-          provider: method,
-          url: meetingUrl,
-          hostUrl: hostUrl || meetingUrl,
-          externalId: externalId || '',
-          createdAt: new Date().toISOString(),
-          createdBy: callerUid || 'system',
-          status: 'active',
-        };
-
-        await docRef.update({
-          meeting: canonicalMeeting,
-          meetingLink: meetingUrl,
-          hostMeetingLink: hostUrl || meetingUrl,
-          meetUrl: meetingUrl,
-          googleMeetUrl: meetingUrl,
-          calendarEventId: externalId || null,
-          googleEventId: externalId || null,
-          meetingLinkStatus: 'active',
-          _meetingLease: null,
-          updatedAt: new Date().toISOString(),
-        });
-
-        return isHostCaller && hostUrl ? hostUrl : meetingUrl;
-      };
-
-      const joinPromise = joinLogic();
-      inFlightJoinRequests.set(consultationId, joinPromise);
-
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      let callerEmailVerified = false;
       try {
-        const finalUrl = await joinPromise;
-        return res.json({ success: true, url: finalUrl, meetUrl: finalUrl, meetingLink: finalUrl });
-      } catch (err: any) {
-        console.error('Failed to resolve join request:', err?.message || err);
-        return res.status(err?.message?.includes('Unauthorized') ? 403 : 400).json({
-          success: false,
-          error: err?.message || 'Unable to join consultation session',
-        });
-      } finally {
-        inFlightJoinRequests.delete(consultationId);
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
       }
-    } catch (error: any) {
-      console.error('Server error in join route:', error);
-      return res.status(500).json({ success: false, error: error?.message || 'Internal server error' });
-    }
-  });
 
-  app.post("/api/consultations/reschedule", async (req, res) => {
-    try {
-      const { consultationId, selectedTime } = req.body;
-      if (!consultationId || !selectedTime) {
-        return res.status(400).json({ success: false, error: "Missing required fields (consultationId, selectedTime)." });
+      const verifiedCallerEmail = callerEmailVerified && callerEmail ? callerEmail : null;
+      const normalizedMeetUrl = normalizeGoogleMeetUrl(rawMeetUrl);
+      if (!normalizedMeetUrl) {
+        return res.status(400).json({
+          success: false,
+          error: 'Please enter a valid Google Meet URL (e.g. https://meet.google.com/abc-defg-hij).',
+        });
       }
 
       const firestore = getAdminFirestore();
       const docRef = firestore.collection('consultations').doc(consultationId);
-      const snap = await docRef.get();
-      if (!snap.exists) {
-        return res.status(404).json({ success: false, error: "Consultation not found." });
+      const docSnap = await docRef.get();
+      if (!docSnap.exists) {
+        return res.status(404).json({ success: false, error: 'Consultation record not found.' });
       }
 
-      const data = snap.data() || {};
-      const externalId = data.meeting?.externalId || data.calendarEventId || data.googleEventId;
-      const provider = data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+      const data = docSnap.data() || {};
+      const statusNormalized = String(data.status || '').toLowerCase().trim();
+      if (statusNormalized === 'cancelled' || statusNormalized === 'canceled' || statusNormalized === 'archived') {
+        return res.status(400).json({
+          success: false,
+          error: 'Cancelled or archived consultations cannot be updated.',
+        });
+      }
+
+      const isAssignedLeader =
+        data.leaderId === callerUid ||
+        data.pastorId === callerUid ||
+        data.assignedPastorId === callerUid ||
+        Boolean(
+          verifiedCallerEmail &&
+            (data.leaderEmail?.toLowerCase().trim() === verifiedCallerEmail ||
+              data.pastorEmail?.toLowerCase().trim() === verifiedCallerEmail)
+        );
+      const hasAssignedLeader = Boolean(data.leaderId || data.pastorId || data.assignedPastorId);
+
+      let isAdminUser = verifiedCallerEmail === 'markeroladipo@gmail.com';
+      let isStaffUser = isAdminUser;
+      const uSnap = await firestore.collection('users').doc(callerUid).get();
+      const role = uSnap.exists ? String(uSnap.data()?.role || '') : '';
+      if (role === 'admin') {
+        isAdminUser = true;
+        isStaffUser = true;
+      } else if (role === 'pastor' || role === 'leader') {
+        isStaffUser = true;
+      }
+
+      if (!isAssignedLeader && !isAdminUser && !(isStaffUser && !hasAssignedLeader)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Only the assigned pastor/leader or an admin can update this meeting link.',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const eventId = data.calendarEventId || data.googleEventId || `firebase-direct-${consultationId}`;
+
+      await docRef.update(
+        buildCanonicalMeetingUpdatePayload({
+          meetUrl: normalizedMeetUrl,
+          hostMeetingLink: normalizedMeetUrl,
+          eventId,
+          provider: 'google_meet',
+          meetingHostId: data.leaderId || data.pastorId || callerUid,
+          meetingHostEmail: data.meetingHostEmail || data.leaderEmail || verifiedCallerEmail || null,
+          organizerType: 'manual',
+          createdBy: data.meeting?.createdBy || callerUid,
+          existingCreatedAt: data.meetingCreatedAt || data.meeting?.createdAt || null,
+          nowIso,
+        })
+      );
+
+      return res.json({
+        success: true,
+        consultationId,
+        meetUrl: normalizedMeetUrl,
+        googleMeetUrl: normalizedMeetUrl,
+        hostMeetingLink: normalizedMeetUrl,
+        meetingLink: normalizedMeetUrl,
+      });
+    } catch (error: any) {
+      console.error('[/api/consultations/meeting-link] Error:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to save Google Meet link.',
+      });
+    }
+  });
+
+  app.post("/api/consultations/join", consultationJoinRateLimit, async (req, res) => {
+    try {
+      const consultationId = typeof req.body?.consultationId === 'string' ? req.body.consultationId.trim() : '';
+      if (!consultationId || consultationId.includes('/') || consultationId.length > 128) {
+        return res.status(400).json({ success: false, error: 'Missing or invalid consultationId' });
+      }
+
+      // 1. ALWAYS verify Firebase ID Token BEFORE accessing Firestore or provisioning meetings
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      const idToken = bearerToken || (typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : null);
+
+      if (!idToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      let callerEmailVerified = false;
+      let callerName: string | null = null;
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(idToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
+        callerName = decoded.name || null;
+      } catch (authErr: any) {
+        console.warn('[server.ts] verifyIdToken failed:', authErr?.message);
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+      }
+
+      const result = await getConsultationMeetingForJoin({
+        consultationId,
+        callerUid,
+        callerEmail,
+        callerEmailVerified,
+        callerName,
+        zoomResolver: async ({ topic, startTimeIso, durationMinutes }) => {
+          return createZoomMeeting({ topic, startTimeIso, durationMinutes });
+        },
+      });
+
+      return res.json({
+        success: true,
+        url: result.meetUrl,
+        meetUrl: result.meetUrl,
+        googleMeetUrl: result.meetUrl,
+        hostMeetingLink: result.hostMeetingLink,
+        meetingLink: result.meetUrl,
+        eventId: result.eventId,
+        meetingHostEmail: result.meetingHostEmail,
+        organizerType: result.organizerType,
+        cohostAssigned: result.cohostAssigned,
+        accessType: result.accessType,
+        role: result.isHostCaller ? 'host' : 'participant',
+        reused: result.reused,
+      });
+    } catch (error: any) {
+      if (error instanceof ConsultationAuthError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      if (error instanceof MeetingNotCreatedError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          canCreateMeeting: error.canCreateMeeting,
+          error: error.message,
+        });
+      }
+      if (error instanceof MeetConfigurationError || error instanceof MeetSpaceRestrictionError) {
+        console.info('[/api/consultations/join] Meet config/restriction notice:', error.message);
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      console.error('Server error in join route:', error);
+      return res.status(500).json({ success: false, error: error?.message || 'Unable to join consultation session' });
+    }
+  });
+
+  app.post("/api/consultations/reschedule", consultationMutationRateLimit, async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      let callerEmailVerified = false;
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+      }
+
+      const { consultationId, selectedTime, dateKey: bodyDateKey, timeSlot: bodyTimeSlot, actor } = req.body;
+      if (!consultationId || typeof consultationId !== 'string' || consultationId.includes('/') || consultationId.length > 128 || !selectedTime) {
+        return res.status(400).json({ success: false, error: "Missing or invalid fields (consultationId, selectedTime)." });
+      }
+
+      const startTime = new Date(selectedTime);
+      if (Number.isNaN(startTime.getTime())) {
+        return res.status(400).json({ success: false, error: "Invalid rescheduled date or time." });
+      }
+
+      if (startTime.getTime() <= Date.now()) {
+        return res.status(400).json({
+          success: false,
+          code: 'PAST_TIME_NOT_ALLOWED',
+          error: "Cannot reschedule a consultation to a past date or time.",
+        });
+      }
+
+      const firestore = getAdminFirestore();
+      const verifiedCallerEmail = callerEmailVerified && callerEmail ? callerEmail : null;
+      let isAdminCaller = verifiedCallerEmail === 'markeroladipo@gmail.com';
+      if (!isAdminCaller) {
+        const uSnap = await firestore.collection('users').doc(callerUid).get();
+        if (uSnap.exists && uSnap.data()?.role === 'admin') {
+          isAdminCaller = true;
+        }
+      }
+
+      const docRef = firestore.collection('consultations').doc(consultationId);
+      const nowIso = new Date().toISOString();
+
+      let externalId: string | undefined;
+      let provider: string = 'google_meet';
+      let durationMinutes = 45;
+      const startIso = startTime.toISOString();
+
+      await firestore.runTransaction(async (tx) => {
+        const snap = await tx.get(docRef);
+        if (!snap.exists) {
+          throw new RequestValidationError("Consultation not found.", 404);
+        }
+
+        const data = snap.data() || {};
+        const isParticipant =
+          isAdminCaller ||
+          data.memberId === callerUid ||
+          data.leaderId === callerUid ||
+          data.pastorId === callerUid ||
+          data.assignedPastorId === callerUid ||
+          Boolean(
+            verifiedCallerEmail &&
+              (data.memberEmail?.toLowerCase().trim() === verifiedCallerEmail ||
+                data.leaderEmail?.toLowerCase().trim() === verifiedCallerEmail ||
+                data.pastorEmail?.toLowerCase().trim() === verifiedCallerEmail)
+          );
+        if (!isParticipant) {
+          throw new RequestValidationError("Only the consultation member, assigned pastor/leader, or an admin can reschedule this session.", 403);
+        }
+
+        if (!isConsultationActiveStatus(data.status)) {
+          throw new RequestValidationError("Cancelled or completed consultations cannot be rescheduled.", 400);
+        }
+
+        externalId = data.meeting?.externalId || data.calendarEventId || data.googleEventId;
+        provider = data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+        durationMinutes = Number(data.durationMinutes) > 0 ? Number(data.durationMinutes) : 45;
+
+        const leaderId = data.leaderId || data.pastorId || null;
+        const newSlotMeta = resolveSlotMetadata(leaderId, startTime, bodyDateKey, bodyTimeSlot);
+
+        const oldSlotDocId: string | null =
+          data.slotDocId ||
+          (leaderId && (data.scheduledStart || data.selectedTime)
+            ? resolveSlotMetadata(
+                leaderId,
+                data.scheduledStart || data.selectedTime,
+                data.dateKey,
+                data.timeSlot
+              ).slotDocId
+            : null);
+
+        const oldSlotRef = oldSlotDocId
+          ? firestore.collection('bookedSlots').doc(oldSlotDocId)
+          : null;
+        const newSlotRef = newSlotMeta.slotDocId
+          ? firestore.collection('bookedSlots').doc(newSlotMeta.slotDocId)
+          : null;
+
+        const oldSlotSnap = oldSlotRef ? await tx.get(oldSlotRef) : null;
+        const newSlotSnap =
+          newSlotRef && newSlotMeta.slotDocId !== oldSlotDocId
+            ? await tx.get(newSlotRef)
+            : oldSlotSnap;
+
+        const leaderConsultsSnap = leaderId
+          ? await tx.get(firestore.collection('consultations').where('leaderId', '==', leaderId))
+          : null;
+
+        // Check conflict against new slot if changing slot
+        if (newSlotMeta.slotDocId !== oldSlotDocId && newSlotSnap?.exists) {
+          const nd = newSlotSnap.data();
+          if (nd?.status === 'booked' && nd?.consultationId !== consultationId) {
+            throw new SlotConflictError(
+              "That time slot is already booked. Please choose another available time."
+            );
+          }
+        }
+
+        if (leaderConsultsSnap) {
+          for (const otherDoc of leaderConsultsSnap.docs) {
+            if (otherDoc.id === consultationId) continue;
+            const od = otherDoc.data();
+            if (!isConsultationActiveStatus(od?.status)) continue;
+
+            const slotMatch =
+              newSlotMeta.dateKey &&
+              newSlotMeta.slotSlug &&
+              od?.dateKey === newSlotMeta.dateKey &&
+              (od?.slotSlug === newSlotMeta.slotSlug ||
+                (od?.timeSlot && toSlotSlug(od.timeSlot) === newSlotMeta.slotSlug));
+
+            const otherMs = new Date(od?.scheduledStart || od?.selectedTime || '').getTime();
+            const instantMatch =
+              !Number.isNaN(otherMs) && Math.abs(otherMs - startTime.getTime()) < 60_000;
+
+            if (slotMatch || instantMatch) {
+              throw new SlotConflictError(
+                "That time slot is already booked. Please choose another available time."
+              );
+            }
+          }
+        }
+
+        // Release old slot if changing
+        if (
+          oldSlotRef &&
+          oldSlotDocId !== newSlotMeta.slotDocId &&
+          oldSlotSnap?.exists &&
+          (!oldSlotSnap.data()?.consultationId || oldSlotSnap.data()?.consultationId === consultationId)
+        ) {
+          tx.delete(oldSlotRef);
+        }
+
+        // Claim new slot
+        if (
+          newSlotRef &&
+          newSlotMeta.slotDocId &&
+          leaderId &&
+          newSlotMeta.dateKey &&
+          newSlotMeta.timeSlot &&
+          newSlotMeta.slotSlug
+        ) {
+          tx.set(newSlotRef, {
+            slotDocId: newSlotMeta.slotDocId,
+            leaderId,
+            dateKey: newSlotMeta.dateKey,
+            timeSlot: newSlotMeta.timeSlot,
+            slotSlug: newSlotMeta.slotSlug,
+            scheduledStart: startIso,
+            consultationId,
+            status: 'booked',
+            createdAt:
+              newSlotMeta.slotDocId === oldSlotDocId && oldSlotSnap?.exists
+                ? oldSlotSnap.data()?.createdAt || nowIso
+                : nowIso,
+            updatedAt: nowIso,
+          });
+        }
+
+        const endTime = new Date(startTime.getTime() + durationMinutes * 60000);
+        const existingTimeline = Array.isArray(data.journeyTimeline) ? data.journeyTimeline : [];
+        const formattedNewTime = new Intl.DateTimeFormat('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        }).format(startTime);
+
+        tx.update(docRef, {
+          scheduledStart: startIso,
+          selectedTime: startIso,
+          scheduledEnd: endTime.toISOString(),
+          dateKey: newSlotMeta.dateKey,
+          timeSlot: newSlotMeta.timeSlot,
+          slotSlug: newSlotMeta.slotSlug,
+          slotDocId: newSlotMeta.slotDocId,
+          originallyRequestedTime:
+            data.originallyRequestedTime || data.scheduledStart || data.selectedTime || null,
+          journeyTimeline: [
+            ...existingTimeline,
+            {
+              status: 'Rescheduled',
+              timestamp: nowIso,
+              description: `Meeting rescheduled to ${formattedNewTime} by ${actor === 'leader' ? 'pastor/leader' : 'member'}.`,
+            },
+          ],
+          updatedAt: nowIso,
+        });
+      });
 
       // Update provider if meeting exists; meeting URL does NOT change
       if (externalId) {
@@ -1031,147 +1640,262 @@ async function startServer() {
           if (provider === 'zoom') {
             await updateZoomMeeting({
               meetingId: externalId,
-              startTimeIso: selectedTime,
-              durationMinutes: data.durationMinutes || 45,
+              startTimeIso: startIso,
+              durationMinutes,
             });
-          } else {
-            // Google Meet URL remains constant on reschedule; timing is updated in Firestore
           }
         } catch (updateErr: any) {
           console.warn("[server.ts] Provider update on reschedule warning:", updateErr?.message);
         }
       }
 
-      const startTime = new Date(selectedTime);
-      const endTime = new Date(startTime.getTime() + (data.durationMinutes || 45) * 60000);
-
-      await docRef.update({
-        scheduledStart: selectedTime,
-        selectedTime: selectedTime,
-        scheduledEnd: endTime.toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
-
-      return res.json({ success: true });
+      return res.json({ success: true, scheduledStart: startIso });
     } catch (error: any) {
+      if (error instanceof SlotConflictError) {
+        return res.status(409).json({ success: false, code: 'SLOT_ALREADY_BOOKED', error: error.message });
+      }
+      if (error instanceof RequestValidationError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
       console.error("Reschedule Error:", error);
       return res.status(500).json({ success: false, error: error?.message || "Failed to reschedule consultation." });
     }
   });
 
-  app.post("/api/consultations/cancel", async (req, res) => {
+  app.post("/api/consultations/cancel", consultationMutationRateLimit, async (req, res) => {
     try {
-      const { consultationId } = req.body;
-      if (!consultationId) {
-        return res.status(400).json({ success: false, error: "Missing consultationId." });
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      let callerEmailVerified = false;
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email ? decoded.email.toLowerCase().trim() : null;
+        callerEmailVerified = decoded.email_verified === true;
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+      }
+
+      const verifiedCallerEmail = callerEmailVerified && callerEmail ? callerEmail : null;
+      const { consultationId, cancelledBy, reason, cancellationReason } = req.body;
+      if (!consultationId || typeof consultationId !== 'string' || consultationId.includes('/') || consultationId.length > 128) {
+        return res.status(400).json({ success: false, error: "Missing or invalid consultationId." });
       }
 
       const firestore = getAdminFirestore();
-      const docRef = firestore.collection('consultations').doc(consultationId);
-      const snap = await docRef.get();
-      if (!snap.exists) {
-        return res.status(404).json({ success: false, error: "Consultation not found." });
+      let isAdminCaller = verifiedCallerEmail === 'markeroladipo@gmail.com';
+      if (!isAdminCaller) {
+        const uSnap = await firestore.collection('users').doc(callerUid).get();
+        if (uSnap.exists && uSnap.data()?.role === 'admin') {
+          isAdminCaller = true;
+        }
       }
 
-      const data = snap.data() || {};
-      const externalId = data.meeting?.externalId || data.calendarEventId || data.googleEventId;
-      const provider = data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+      const docRef = firestore.collection('consultations').doc(consultationId);
+      const nowIso = new Date().toISOString();
+
+      let externalId: string | undefined;
+      let provider: string = 'google_meet';
+
+      await firestore.runTransaction(async (tx) => {
+        const snap = await tx.get(docRef);
+        if (!snap.exists) {
+          throw new RequestValidationError("Consultation not found.", 404);
+        }
+
+        const data = snap.data() || {};
+        const isParticipant =
+          isAdminCaller ||
+          data.memberId === callerUid ||
+          data.leaderId === callerUid ||
+          data.pastorId === callerUid ||
+          data.assignedPastorId === callerUid ||
+          Boolean(
+            verifiedCallerEmail &&
+              (data.memberEmail?.toLowerCase().trim() === verifiedCallerEmail ||
+                data.leaderEmail?.toLowerCase().trim() === verifiedCallerEmail ||
+                data.pastorEmail?.toLowerCase().trim() === verifiedCallerEmail)
+          );
+        if (!isParticipant) {
+          throw new RequestValidationError("Only the consultation member, assigned pastor/leader, or an admin can cancel this consultation.", 403);
+        }
+
+        externalId = data.meeting?.externalId || data.calendarEventId || data.googleEventId;
+        provider = data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+
+        const leaderId = data.leaderId || data.pastorId || null;
+        let derivedSlotDocId: string | null = data.slotDocId || null;
+        if (!derivedSlotDocId && leaderId && (data.scheduledStart || data.selectedTime)) {
+          try {
+            derivedSlotDocId = resolveSlotMetadata(
+              leaderId,
+              data.scheduledStart || data.selectedTime,
+              data.dateKey,
+              data.timeSlot
+            ).slotDocId;
+          } catch {
+            derivedSlotDocId = null;
+          }
+        }
+
+        const slotRef = derivedSlotDocId
+          ? firestore.collection('bookedSlots').doc(derivedSlotDocId)
+          : null;
+        const slotSnap = slotRef ? await tx.get(slotRef) : null;
+
+        // Also locate any bookedSlots lock referencing this consultationId
+        const linkedSlotsSnap = await tx.get(
+          firestore.collection('bookedSlots').where('consultationId', '==', consultationId)
+        );
+
+        // Release slot locks owned by this consultation so the slot immediately becomes bookable again
+        if (
+          slotRef &&
+          slotSnap?.exists &&
+          (!slotSnap.data()?.consultationId || slotSnap.data()?.consultationId === consultationId)
+        ) {
+          tx.delete(slotRef);
+        }
+        linkedSlotsSnap.docs.forEach((sDoc) => {
+          tx.delete(sDoc.ref);
+        });
+
+        if (String(data.status || '').toLowerCase().trim() === 'cancelled') {
+          return;
+        }
+
+        const finalReason = cancellationReason || reason || '';
+        const actor = cancelledBy === 'member' ? 'member' : 'leader';
+
+        const updatedTimeline = [
+          ...(data.journeyTimeline || []),
+          {
+            status: 'Cancelled',
+            timestamp: nowIso,
+            description: `Consultation was cancelled by ${actor === 'member' ? 'the member' : 'the pastor/leader'}.${finalReason ? ` Reason: ${finalReason}` : ''}`
+          }
+        ];
+
+        tx.update(docRef, {
+          status: 'cancelled',
+          cancelledAt: nowIso,
+          cancelledBy: actor,
+          cancellationReason: finalReason || null,
+          meetingLinkStatus: 'expired',
+          'meeting.status': 'inactive',
+          journeyTimeline: updatedTimeline,
+          updatedAt: nowIso,
+        });
+      });
 
       if (externalId) {
         try {
           if (provider === 'zoom') {
             await deleteZoomMeeting({ meetingId: externalId });
-          } else {
-            // Google Meet URL status is marked expired/inactive in Firestore
           }
         } catch (delErr: any) {
           console.warn("[server.ts] Provider deletion on cancel warning:", delErr?.message);
         }
       }
 
-      const { cancelledBy, reason, cancellationReason } = req.body;
-      const finalReason = cancellationReason || reason || '';
-      const actor = cancelledBy === 'member' ? 'member' : 'leader';
-
-      const updatedTimeline = [
-        ...(data.journeyTimeline || []),
-        {
-          status: 'Cancelled',
-          timestamp: new Date().toISOString(),
-          description: `Consultation was cancelled by ${actor === 'member' ? 'the member' : 'the pastor/leader'}.${finalReason ? ` Reason: ${finalReason}` : ''}`
-        }
-      ];
-
-      await docRef.update({
-        status: 'cancelled',
-        cancelledAt: new Date().toISOString(),
-        cancelledBy: actor,
-        cancellationReason: finalReason || null,
-        meetingLinkStatus: 'expired',
-        'meeting.status': 'inactive',
-        journeyTimeline: updatedTimeline,
-        updatedAt: new Date().toISOString(),
-      });
-
       return res.json({ success: true });
     } catch (error: any) {
+      if (error instanceof RequestValidationError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
       console.error("Cancel Error:", error);
       return res.status(500).json({ success: false, error: error?.message || "Failed to cancel consultation." });
     }
   });
 
-  // Standalone instant test room creation to verify Google Meet immediately
-  app.post("/api/consultations/create-test-meeting", async (req, res) => {
+  // Standalone instant test room creation to verify Google Meet immediately (authenticated staff only)
+  app.post("/api/consultations/create-test-meeting", adminOperationRateLimit, async (req, res) => {
     try {
-      const { accessToken, userDisplayName } = req.body;
-      let meetUrl: string | null = null;
-
-      if (accessToken) {
-        try {
-          const userAuth = new google.auth.OAuth2();
-          userAuth.setCredentials({ access_token: accessToken });
-          const cal = google.calendar({ version: "v3", auth: userAuth });
-          const startTime = new Date();
-          const endTime = new Date(startTime.getTime() + 45 * 60000);
-          const calRes = await cal.events.insert({
-            calendarId: "primary",
-            conferenceDataVersion: 1,
-            requestBody: {
-              summary: `DLBC Google Meet Room Test (${userDisplayName || 'Leader/Member'})`,
-              description: "Temporary Google Meet room test to verify audio, video, and connection setup.",
-              start: { dateTime: startTime.toISOString() },
-              end: { dateTime: endTime.toISOString() },
-              conferenceData: {
-                createRequest: {
-                  requestId: `test-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-                  conferenceSolutionKey: { type: 'hangoutsMeet' }
-                }
-              }
-            }
-          });
-          meetUrl = calRes.data.hangoutLink || calRes.data.conferenceData?.entryPoints?.find(e => e.entryPointType === 'video')?.uri || null;
-        } catch (calErr: any) {
-          console.warn('OAuth test calendar meeting failed:', calErr?.message);
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+      let callerUid: string;
+      let callerEmail: string | null = null;
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        callerUid = decoded.uid;
+        callerEmail = decoded.email_verified === true && decoded.email
+          ? decoded.email.toLowerCase().trim()
+          : null;
+        const uSnap = await getAdminFirestore().collection('users').doc(decoded.uid).get();
+        const role = uSnap.exists ? String(uSnap.data()?.role || '') : '';
+        if (!['pastor', 'leader', 'admin'].includes(role) && callerEmail !== 'markeroladipo@gmail.com') {
+          return res.status(403).json({ success: false, error: 'Only pastors, leaders, or admins can create test meetings.' });
         }
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
       }
 
-      if (!meetUrl) {
-        return res.status(400).json({
+      const { userDisplayName } = req.body;
+      const startTime = new Date();
+      const endTime = new Date(startTime.getTime() + 45 * 60000);
+
+      const hosted: HostedMeetingResult = await createHostedMeeting({
+        consultationId: `test-${Date.now()}`,
+        leaderUid: callerUid,
+        startIso: startTime.toISOString(),
+        endIso: endTime.toISOString(),
+        leaderEmail: callerEmail,
+        category: 'Room Connection Test',
+        leaderName: userDisplayName || 'Pastoral Leader',
+        memberName: 'Test Participant',
+      });
+
+      return res.json({
+        success: true,
+        meetUrl: hosted.meetUrl,
+        eventId: hosted.eventId,
+        accessType: hosted.accessType,
+        meetingHostEmail: hosted.hostEmail,
+      });
+    } catch (err: any) {
+      if (err instanceof LeaderGoogleAuthRequiredError || err instanceof MeetConfigurationError || err instanceof MeetSpaceRestrictionError) {
+        return res.status(err.statusCode).json({
           success: false,
-          error: 'Google Calendar authorization required. Please connect your Google account in Settings to generate meeting rooms.'
+          code: err.code,
+          error: err.message,
         });
       }
-
-      return res.json({ success: true, meetUrl });
-    } catch (err: any) {
       console.error('Test meeting creation error:', err);
       return res.status(500).json({ success: false, error: err.message || 'Failed to create test meeting.' });
     }
   });
 
-  // Bulk cleanup endpoint to purge legacy synthetic fake links from Firestore
-  app.post("/api/consultations/cleanup-synthetic-links", async (req, res) => {
+  // Bulk cleanup endpoint to purge legacy synthetic fake links from Firestore (admin only)
+  app.post("/api/consultations/cleanup-synthetic-links", adminOperationRateLimit, async (req, res) => {
     try {
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+      if (!bearerToken) {
+        return res.status(401).json({ success: false, error: 'Authentication token is required.' });
+      }
+      try {
+        const decoded = await getAdminAuth().verifyIdToken(bearerToken);
+        const uSnap = await getAdminFirestore().collection('users').doc(decoded.uid).get();
+        const role = uSnap.exists ? String(uSnap.data()?.role || '') : '';
+        const verifiedEmail = decoded.email_verified === true && decoded.email
+          ? decoded.email.toLowerCase().trim()
+          : null;
+        if (role !== 'admin' && verifiedEmail !== 'markeroladipo@gmail.com') {
+          return res.status(403).json({ success: false, error: 'Admin authorization required.' });
+        }
+      } catch {
+        return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+      }
+
       const firestore = getAdminFirestore();
       const snapshot = await firestore.collection('consultations').get();
       let cleaned = 0;
@@ -1201,33 +1925,34 @@ async function startServer() {
   });
 
   // Ensure ANY unmatched /api/* route returns JSON 404, never falling through to HTML
-  app.all("/api/*", (req, res) => {
+  app.all("/api/*", consultationReadRateLimit, (req, res) => {
     res.status(404).json({
       success: false,
       error: `API route not found: ${req.method} ${req.originalUrl || req.url}`,
     });
   });
 
-  // Global JSON error handler for Express
-  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-    console.error("[Express Global Error]:", err);
-    if (res.headersSent) {
-      return next(err);
-    }
-    res.status(err.status || 500).json({
-      success: false,
-      error: err.message || "Internal server error",
-    });
-  });
-
-  // Vite middleware for development
+  // Vite middleware for development (initialized asynchronously so port 3000 binds immediately)
   if (process.env.NODE_ENV !== "production") {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-      appType: "spa",
+    const viteMiddlewaresPromise = import("vite").then(async ({ createServer: createViteServer }) => {
+      const vite = await createViteServer({
+        server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+        appType: "spa",
+      });
+      return vite.middlewares;
     });
-    app.use(vite.middlewares);
+    viteMiddlewaresPromise.catch((viteErr) => {
+      console.error("[Vite Middleware Init Error]:", viteErr);
+    });
+
+    app.use(async (req, res, next) => {
+      try {
+        const middlewares = await viteMiddlewaresPromise;
+        return middlewares(req, res, next);
+      } catch (err) {
+        return next(err);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
@@ -1246,6 +1971,18 @@ async function startServer() {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
+
+  // Global JSON error handler for Express
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    console.error("[Express Global Error]:", err);
+    if (res.headersSent) {
+      return next(err);
+    }
+    res.status(err.status || 500).json({
+      success: false,
+      error: err.message || "Internal server error",
+    });
+  });
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);

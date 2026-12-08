@@ -84,7 +84,7 @@ export function LeaderDashboard() {
           aria-labelledby="leader-consultations-heading"
           className="lg:col-span-2 min-w-0 bg-surface rounded-xl p-5 sm:p-8 halo-border flex flex-col min-h-[360px]"
         >
-          <div className="mb-6 sm:mb-8 flex flex-col gap-3 border-b border-primary/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mb-6 sm:mb-8 flex flex-col gap-3 border-b border-outline pb-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3 text-primary">
               <MessageSquare size={20} className="shrink-0 text-primary-muted" aria-hidden="true" />
               <h2 id="leader-consultations-heading" className="min-w-0 break-words font-serif text-xl sm:text-2xl text-primary">
@@ -126,7 +126,7 @@ export function LeaderDashboard() {
                 <p className="font-sans text-base text-red-700">We couldn't load your consultations. Please refresh and try again.</p>
               </div>
             ) : consultations.length === 0 ? (
-              <div className="border border-dashed border-[#e2dcce] bg-[#faf8f3] rounded-xl p-6 sm:p-8 text-center flex flex-col items-center justify-center my-auto">
+              <div className="border border-dashed border-outline bg-background rounded-xl p-6 sm:p-8 text-center flex flex-col items-center justify-center my-auto">
                 <p className="font-serif text-lg text-primary mb-2">No active consultations assigned at this time.</p>
                 <p className="font-sans text-sm text-primary-subtle max-w-sm">
                   When congregants schedule sessions with your ministry category, upcoming appointments will appear here.
@@ -139,7 +139,7 @@ export function LeaderDashboard() {
                     key={consultation.id}
                     className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-4 rounded-xl px-2 sm:px-3 py-4 transition-colors hover:bg-primary/[0.02] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center"
                   >
-                    <div aria-hidden="true" className="w-12 h-12 rounded-full bg-surface-dim flex items-center justify-center font-sans text-primary shadow-sm shrink-0 uppercase text-sm font-semibold border border-primary/10">
+                    <div aria-hidden="true" className="w-12 h-12 rounded-full bg-surface-dim flex items-center justify-center font-sans text-primary shadow-sm shrink-0 uppercase text-sm font-semibold border border-outline">
                       {getInitials(consultation.memberName)}
                     </div>
                     <div className="min-w-0">
@@ -148,7 +148,7 @@ export function LeaderDashboard() {
                         <span className={`px-2 py-0.5 rounded text-xs shrink-0 whitespace-nowrap font-bold uppercase tracking-wider ${
                           consultation.urgency === 'high' ? 'bg-red-50 text-red-700 border border-red-200/50' :
                           consultation.urgency === 'medium' ? 'bg-yellow-50 text-yellow-700 border border-yellow-200/50' :
-                          'bg-surface-dim text-primary-muted border border-primary/10'
+                          'bg-surface-dim text-primary-muted border border-outline'
                         }`}>
                           {consultation.urgency || 'Normal'}
                         </span>
@@ -168,12 +168,12 @@ export function LeaderDashboard() {
                           loadingText="Joining..."
                           role="leader"
                           icon={<Video size={13} />}
-                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1c202e] px-3 py-2 font-sans text-xs font-semibold text-white transition-all hover:bg-[#1c202e]/90 shadow-sm cursor-pointer disabled:opacity-50 sm:flex-none"
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 py-2 font-sans text-xs font-semibold text-primary-fg transition-all hover:bg-primary/90 shadow-sm cursor-pointer disabled:opacity-50 sm:flex-none"
                         />
                       )}
                       <Link
                         to={`/pastor/request/${consultation.id}`}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center whitespace-nowrap rounded-lg border border-primary/10 bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary transition-all hover:bg-primary/5 sm:flex-none cursor-pointer"
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center whitespace-nowrap rounded-lg border border-outline bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary transition-all hover:bg-surface-dim/60 sm:flex-none cursor-pointer"
                       >
                         View Detail
                       </Link>
@@ -206,7 +206,7 @@ export function LeaderDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-sans text-primary-muted pt-4 border-t border-primary/5">
+            <div className="flex items-center gap-2 text-xs font-sans text-primary-muted pt-4 border-t border-outline">
               <Calendar size={14} className="shrink-0" />
               <span className="font-medium">Upcoming leadership fellowship this week</span>
             </div>
@@ -224,7 +224,7 @@ export function LeaderDashboard() {
               aria-label="Personal ministry reflections or discipleship prayer points"
               value={leaderNote}
               onChange={(e) => setLeaderNote(e.target.value)}
-              className="w-full h-32 bg-background border border-primary/20 rounded-md p-4 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none mb-4"
+              className="w-full h-32 bg-background border border-control/60 rounded-md p-4 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none mb-4"
               placeholder="Personal ministry reflections, discipleship prayer points..."
             ></textarea>
             <div className="mt-auto flex justify-end">
@@ -243,12 +243,12 @@ export function LeaderDashboard() {
       
       {/* Spiritual Vitality */}
       <div>
-        <h2 className="font-serif text-2xl text-primary mb-8 border-b border-primary/10 pb-4">Leadership Rhythm &amp; Vitality</h2>
+        <h2 className="font-serif text-2xl text-primary mb-8 border-b border-outline pb-4">Leadership Rhythm &amp; Vitality</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           
           {/* Sabbath Rhythm */}
           <div className="group cursor-pointer">
-            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative">
+            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative border border-outline/60">
               <img 
                 src={studyImg} 
                 alt="Quiet study space" 
@@ -256,9 +256,9 @@ export function LeaderDashboard() {
                 height={257}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
               />
-              <div className="absolute inset-0 bg-primary/10 group-hover:bg-transparent transition-colors duration-500"></div>
+              <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-500"></div>
               <div className="absolute bottom-4 left-4">
-                <span className="bg-white/95 backdrop-blur-sm text-primary font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Protected Time</span>
+                <span className="bg-surface/95 backdrop-blur-sm text-primary border border-outline/80 shadow-sm font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Protected Time</span>
               </div>
             </div>
             <h3 className="font-serif text-xl text-primary mb-2">Personal Devotion</h3>
@@ -267,7 +267,7 @@ export function LeaderDashboard() {
 
           {/* Leaders Fellowship */}
           <div className="group cursor-pointer">
-            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative">
+            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative border border-outline/60">
               <img 
                 src={pewsImg} 
                 alt="Church fellowship" 
@@ -275,9 +275,9 @@ export function LeaderDashboard() {
                 height={257}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
               />
-              <div className="absolute inset-0 bg-primary/20 group-hover:bg-primary/10 transition-colors duration-500"></div>
+              <div className="absolute inset-0 bg-black/15 group-hover:bg-black/5 transition-colors duration-500"></div>
               <div className="absolute bottom-4 left-4">
-                <span className="bg-white/95 backdrop-blur-sm text-primary font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Upcoming</span>
+                <span className="bg-surface/95 backdrop-blur-sm text-primary border border-outline/80 shadow-sm font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Upcoming</span>
               </div>
             </div>
             <h3 className="font-serif text-xl text-primary mb-2">Ministry Leaders Gathering</h3>

@@ -44,19 +44,19 @@ export function CancelConsultationModal({
       aria-labelledby="cancel-dialog-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
     >
-      <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-surface p-6 shadow-xl border border-primary/10 text-primary">
+      <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-surface p-6 shadow-xl border border-outline text-primary">
         <button
           type="button"
           onClick={onClose}
           disabled={submitting}
           aria-label="Close dialog"
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-primary-muted hover:bg-primary/5 hover:text-primary transition-colors cursor-pointer disabled:opacity-50"
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-primary-muted hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer disabled:opacity-50"
         >
           <X size={18} />
         </button>
 
         <div className="flex items-center gap-3 mb-4">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700 border border-stone-200">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-dim text-primary border border-outline">
             <AlertCircle size={20} />
           </div>
           <div>
@@ -92,23 +92,23 @@ export function CancelConsultationModal({
               onChange={(e) => setReason(e.target.value)}
               placeholder="Provide context for the cancellation (e.g., schedule conflict, resolved issue)..."
               disabled={submitting}
-              className="w-full rounded-lg border border-primary/20 bg-background p-3 font-sans text-sm text-primary placeholder:text-primary-muted focus:border-primary/40 focus:outline-none focus:ring-1 focus:ring-primary/30 transition-all resize-y"
+              className="w-full rounded-lg border border-control/60 bg-background p-3 font-sans text-sm text-primary placeholder:text-primary-muted focus:border-primary/60 focus:outline-none focus:ring-1 focus:ring-primary/40 transition-all resize-y"
             />
           </div>
 
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-2 border-t border-primary/10">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-2 border-t border-outline">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-control bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary hover:bg-primary/5 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-control bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary hover:bg-surface-dim transition-colors cursor-pointer disabled:opacity-50"
             >
               Keep Consultation
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-stone-800 hover:bg-stone-900 text-white px-5 py-2 font-sans text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-primary hover:bg-primary/90 text-primary-fg px-5 py-2 font-sans text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
             >
               {submitting ? (
                 <>

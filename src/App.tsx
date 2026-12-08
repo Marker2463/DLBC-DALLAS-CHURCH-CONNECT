@@ -47,47 +47,47 @@ export default function App() {
   return (
     <AuthProvider>
       <ToastProvider>
-        <BrowserRouter>
-          <ScrollToTop />
-          <Routes>
-          <Route path="/terms" element={<TermsOfService />} />
-          
-          <Route path="/" element={<Layout />}>
-            <Route index element={<Landing />} />
-            <Route path="ministry" element={<Ministry />} />
-            <Route path="ministry-guidelines" element={<MinistryGuidelines />} />
-            <Route path="leadership" element={<Leadership />} />
-            <Route path="process" element={<Process />} />
-            <Route path="resources" element={<Resources />} />
-            <Route path="privacy" element={<PrivacyPolicy />} />
-            <Route path="support" element={<ContactSupport />} />
-            <Route path="auth/login" element={<Login />} />
-            <Route path="auth/register" element={<Register />} />
+          <BrowserRouter>
+            <ScrollToTop />
+            <Routes>
+            <Route path="/terms" element={<TermsOfService />} />
             
-            {/* Member Routes */}
-            <Route path="member/dashboard" element={<RequireRole allowedRoles={['member', 'admin']}><Dashboard /></RequireRole>} />
-            <Route path="member/request" element={<RequireRole allowedRoles={['member', 'admin']}><Request /></RequireRole>} />
-            <Route path="member/request/:id" element={<RequireRole allowedRoles={['member', 'admin']}><MemberRequestDetail /></RequireRole>} />
-            <Route path="member/sanctuary" element={<RequireRole allowedRoles={['member', 'admin']}><MemberSanctuary /></RequireRole>} />
-            
-            {/* Leader & Pastor Routes */}
-            <Route path="leader/dashboard" element={<RequireRole allowedRoles={['leader', 'pastor', 'admin']}><LeaderDashboard /></RequireRole>} />
-            <Route path="pastor/dashboard" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorDashboard /></RequireRole>} />
-            <Route path="pastor/availability" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorAvailability /></RequireRole>} />
-            <Route path="pastor/request/:id" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorRequestDetail /></RequireRole>} />
-            <Route path="pastor/archives" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorArchives /></RequireRole>} />
-            <Route path="pastor/sanctuary" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorSanctuary /></RequireRole>} />
-            
-            {/* Admin Routes */}
-            <Route path="admin/roles" element={<RequireRole allowedRoles={['admin']}><Roles /></RequireRole>} />
-            
-            {/* Settings & Google Calendar Connection Routes */}
-            <Route path="settings" element={<RequireRole allowedRoles={['member', 'pastor', 'leader', 'admin']}><Settings /></RequireRole>} />
-            <Route path="pastor/settings" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><Settings /></RequireRole>} />
-          </Route>
-        </Routes>
-        </BrowserRouter>
-      </ToastProvider>
+            <Route path="/" element={<Layout />}>
+              <Route index element={<Landing />} />
+              <Route path="ministry" element={<Ministry />} />
+              <Route path="ministry-guidelines" element={<MinistryGuidelines />} />
+              <Route path="leadership" element={<Leadership />} />
+              <Route path="process" element={<Process />} />
+              <Route path="resources" element={<Resources />} />
+              <Route path="privacy" element={<PrivacyPolicy />} />
+              <Route path="support" element={<ContactSupport />} />
+              <Route path="auth/login" element={<Login />} />
+              <Route path="auth/register" element={<Register />} />
+              
+              {/* Member Routes */}
+              <Route path="member/dashboard" element={<RequireRole allowedRoles={['member', 'admin']}><Dashboard /></RequireRole>} />
+              <Route path="member/request" element={<RequireRole allowedRoles={['member', 'admin']}><Request /></RequireRole>} />
+              <Route path="member/request/:id" element={<RequireRole allowedRoles={['member', 'admin']}><MemberRequestDetail /></RequireRole>} />
+              <Route path="member/sanctuary" element={<RequireRole allowedRoles={['member', 'admin']}><MemberSanctuary /></RequireRole>} />
+              
+              {/* Leader & Pastor Routes */}
+              <Route path="leader/dashboard" element={<RequireRole allowedRoles={['leader', 'pastor', 'admin']}><LeaderDashboard /></RequireRole>} />
+              <Route path="pastor/dashboard" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorDashboard /></RequireRole>} />
+              <Route path="pastor/availability" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorAvailability /></RequireRole>} />
+              <Route path="pastor/request/:id" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorRequestDetail /></RequireRole>} />
+              <Route path="pastor/archives" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorArchives /></RequireRole>} />
+              <Route path="pastor/sanctuary" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><PastorSanctuary /></RequireRole>} />
+              
+              {/* Admin Routes */}
+              <Route path="admin/roles" element={<RequireRole allowedRoles={['admin']}><Roles /></RequireRole>} />
+              
+              {/* Settings & Google Calendar Connection Routes */}
+              <Route path="settings" element={<RequireRole allowedRoles={['member', 'pastor', 'leader', 'admin']}><Settings /></RequireRole>} />
+              <Route path="pastor/settings" element={<RequireRole allowedRoles={['pastor', 'leader', 'admin']}><Settings /></RequireRole>} />
+            </Route>
+          </Routes>
+          </BrowserRouter>
+        </ToastProvider>
     </AuthProvider>
   );
 }

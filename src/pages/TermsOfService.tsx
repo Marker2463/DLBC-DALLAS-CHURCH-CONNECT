@@ -7,17 +7,19 @@ export function TermsOfService() {
   return (
     <div className="min-h-dvh flex flex-col bg-background">
       {/* Custom Header */}
-      <header className="w-full flex justify-between items-center px-4 sm:px-6 py-4 sm:py-6 border-b border-primary/5">
-        <Link to="/" className="font-serif text-lg sm:text-xl font-bold text-[#1c202e] tracking-tight hover:opacity-80 transition-opacity">
+      <header className="w-full flex justify-between items-center gap-3 px-4 sm:px-6 py-4 sm:py-6 border-b border-outline">
+        <Link to="/" className="font-serif text-lg sm:text-xl font-bold text-primary tracking-tight hover:opacity-80 transition-opacity truncate">
           DLBC Church Connect
         </Link>
-        <button 
-          onClick={() => navigate(-1)} 
-          className="flex items-center gap-2 text-primary hover:bg-surface-dim px-3 py-2 rounded transition-colors font-sans text-sm font-medium cursor-pointer"
-        >
-          <X size={18} />
-          Close
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button 
+            onClick={() => navigate(-1)} 
+            className="flex items-center gap-2 text-primary hover:bg-surface-dim px-3 py-2 rounded-lg transition-colors font-sans text-sm font-medium cursor-pointer min-h-[44px]"
+          >
+            <X size={18} />
+            Close
+          </button>
+        </div>
       </header>
 
       {/* Main Content */}
@@ -25,7 +27,7 @@ export function TermsOfService() {
         
         {/* Left Sidebar Content Outline */}
         <aside className="w-full lg:w-64 shrink-0">
-          <div className="bg-white border border-primary/10 rounded-xl p-5 sm:p-6 shadow-sm static lg:sticky lg:top-8">
+          <div className="bg-surface border border-outline rounded-xl p-5 sm:p-6 shadow-sm static lg:sticky lg:top-8">
             <p className="font-sans text-xs text-primary font-bold uppercase tracking-widest mb-4 sm:mb-6">Contents</p>
             <nav className="flex flex-col gap-3 sm:gap-4">
               <a href="#section-1" className="flex items-center gap-4 group">

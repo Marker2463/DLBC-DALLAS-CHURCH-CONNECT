@@ -18,7 +18,7 @@ export function PrivacyPolicy() {
       </div>
 
       {/* Section 1 */}
-      <div className="bg-surface border border-primary/10 rounded-xl p-5 sm:p-8 mb-6 sm:mb-8 halo-border">
+      <div className="bg-surface border border-outline rounded-xl p-5 sm:p-8 mb-6 sm:mb-8 halo-border">
         <div className="flex items-center gap-3 mb-4 sm:mb-6">
           <Lock size={24} className="text-secondary shrink-0" />
           <h2 className="font-serif text-2xl sm:text-3xl text-primary">Our Commitment to Spiritual Confidentiality</h2>
@@ -35,7 +35,7 @@ export function PrivacyPolicy() {
         {/* Left Column */}
         <div className="flex flex-col gap-8">
           {/* Minimal Data Collection */}
-          <div className="bg-surface border border-primary/10 rounded-xl p-8 halo-border">
+          <div className="bg-surface border border-outline rounded-xl p-8 halo-border">
             <div className="flex items-center gap-3 mb-8">
               <PieChart size={24} className="text-primary-muted" />
               <h2 className="font-serif text-2xl text-primary">Minimal Data Collection</h2>
@@ -48,13 +48,13 @@ export function PrivacyPolicy() {
                   We collect only essential information: Name, Email, and Pastoral Affiliation. We do not aggregate behavioral data for third-party marketing.
                 </p>
               </div>
-              <div className="border-t border-primary/10 pt-6">
+              <div className="border-t border-outline pt-6">
                 <h3 className="font-sans text-sm font-semibold text-primary mb-2">Session Data</h3>
                 <p className="font-sans text-sm text-primary-muted leading-relaxed">
                   Temporary connection logs are maintained strictly for diagnostic and security purposes, automatically purged every 72 hours.
                 </p>
               </div>
-              <div className="border-t border-primary/10 pt-6">
+              <div className="border-t border-outline pt-6">
                 <h3 className="font-sans text-sm font-semibold text-primary mb-2">Voluntary Disclosures</h3>
                 <p className="font-sans text-sm text-primary-muted leading-relaxed">
                   Any notes or reflections you enter are stored locally on your device where possible, or encrypted at rest on our secure servers.
@@ -64,7 +64,7 @@ export function PrivacyPolicy() {
           </div>
 
           {/* Confidentiality & Law */}
-          <div className="bg-surface border border-primary/10 rounded-xl p-8 halo-border">
+          <div className="bg-surface border border-outline rounded-xl p-8 halo-border">
             <div className="flex items-center gap-3 mb-6">
               <Scale size={24} className="text-primary-muted" />
               <h2 className="font-serif text-2xl text-primary">Confidentiality & Law</h2>
@@ -84,7 +84,7 @@ export function PrivacyPolicy() {
         {/* Right Column */}
         <div className="flex flex-col gap-8">
           {/* Encryption Standards */}
-          <div className="bg-surface border border-primary/10 rounded-xl p-8 halo-border">
+          <div className="bg-surface border border-outline rounded-xl p-8 halo-border">
             <div className="flex items-center gap-3 mb-6">
               <Lock size={24} className="text-secondary" />
               <h2 className="font-serif text-2xl text-primary">Encryption Standards</h2>
@@ -110,18 +110,18 @@ export function PrivacyPolicy() {
           </div>
           
           {/* Your Rights */}
-          <div className="bg-surface border border-primary/10 rounded-xl p-8 halo-border flex-grow">
+          <div className="bg-surface border border-outline rounded-xl p-8 halo-border flex-grow">
             <div className="flex items-center gap-3 mb-8">
               <Hand size={24} className="text-primary-muted" />
               <h2 className="font-serif text-2xl text-primary">Your Rights</h2>
             </div>
             
             <div className="space-y-4">
-              <div className="flex items-center gap-4 border border-primary/10 rounded p-4">
+              <div className="flex items-center gap-4 border border-outline rounded p-4">
                 <Download size={20} className="text-primary-muted" />
                 <span className="font-sans text-sm text-primary">Right to Access Data</span>
               </div>
-              <div className="flex items-center gap-4 border border-primary/10 rounded p-4">
+              <div className="flex items-center gap-4 border border-outline rounded p-4">
                 <AlignLeft size={20} className="text-primary-muted" />
                 <span className="font-sans text-sm text-primary">Right to Rectification</span>
               </div>
@@ -135,14 +135,14 @@ export function PrivacyPolicy() {
       </div>
 
       {/* Footer Block */}
-      <div className="bg-surface-dim/40 rounded-xl p-6 sm:p-12 flex flex-col items-center text-center mt-10 sm:mt-12 border border-primary/5">
+      <div className="bg-surface-dim/40 rounded-xl p-6 sm:p-12 flex flex-col items-center text-center mt-10 sm:mt-12 border border-outline">
         <h2 className="font-serif text-xl sm:text-2xl text-primary mb-4">Questions about our stewardship of your data?</h2>
         <p className="font-sans text-sm text-primary-muted max-w-xl mb-6 sm:mb-8 leading-relaxed">
           Our Data Protection Officer is available to discuss any concerns regarding how DLBC Church Connect handles your sensitive information.
         </p>
         <Link
           to="/support"
-          className="min-h-[44px] w-full sm:w-auto bg-primary hover:bg-primary/90 text-white font-sans text-sm font-medium px-6 py-3 rounded active-sink flex items-center justify-center gap-2 transition-colors"
+          className="min-h-[44px] w-full sm:w-auto bg-primary hover:bg-primary/90 text-primary-fg font-sans text-sm font-medium px-6 py-3 rounded active-sink flex items-center justify-center gap-2 transition-colors"
         >
           <Mail size={18} />
           Contact Privacy Team

@@ -160,8 +160,8 @@ export function PastorAvailability() {
       <div className="flex flex-col gap-6 sm:gap-8">
         
         {/* Weekly Schedule */}
-        <div className="bg-surface rounded-xl p-5 sm:p-8 border border-primary/10">
-          <div className="flex items-center gap-3 mb-6 border-b border-primary/10 pb-4">
+        <div className="bg-surface rounded-xl p-5 sm:p-8 border border-outline">
+          <div className="flex items-center gap-3 mb-6 border-b border-outline pb-4">
             <Clock className="text-primary-muted shrink-0" size={22} />
             <h2 className="font-serif text-xl sm:text-2xl text-primary">Weekly Schedule</h2>
           </div>
@@ -170,7 +170,7 @@ export function PastorAvailability() {
             {DAYS_OF_WEEK.map(day => {
               const config = schedule[day];
               return (
-                <div key={day} className="flex flex-col md:flex-row md:items-center gap-4 p-4 sm:p-5 rounded-xl bg-white border border-[#e2dcce] shadow-sm">
+                <div key={day} className="flex flex-col md:flex-row md:items-center gap-4 p-4 sm:p-5 rounded-xl bg-background border border-outline shadow-sm">
                   <label htmlFor={`toggle-${day}`} className="w-full md:w-40 flex items-center gap-3 cursor-pointer select-none">
                     <input 
                       type="checkbox"
@@ -180,10 +180,10 @@ export function PastorAvailability() {
                       aria-label={`Enable availability for ${day}`}
                       className="sr-only"
                     />
-                    <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${config.enabled ? 'bg-primary border-primary' : 'bg-[#faf8f5] border-[#e2dcce]'}`}>
+                    <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${config.enabled ? 'bg-primary border-primary' : 'bg-surface border-control/60'}`}>
                       {config.enabled && (
-                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-                          <path d="M10 3L4.5 8.5L2 6" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg" className="text-primary-fg">
+                          <path d="M10 3L4.5 8.5L2 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
                         </svg>
                       )}
                     </div>
@@ -200,7 +200,7 @@ export function PastorAvailability() {
                           aria-label={`${day} Start Time`}
                           value={config.startTime}
                           onChange={(e) => handleTimeChange(day, 'startTime', e.target.value)}
-                          className="w-full appearance-none bg-[#faf8f5] border border-[#e2dcce] rounded-md px-3 py-2 font-sans text-sm text-primary focus:outline-none focus:border-[#1e232a] focus:ring-1 focus:ring-[#1e232a] transition-colors"
+                          className="w-full appearance-none bg-surface border border-control/60 rounded-md px-3 py-2 font-sans text-sm text-primary focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-colors"
                         />
                       </div>
                       <span className="text-primary-muted text-sm font-medium">to</span>
@@ -212,7 +212,7 @@ export function PastorAvailability() {
                           aria-label={`${day} End Time`}
                           value={config.endTime}
                           onChange={(e) => handleTimeChange(day, 'endTime', e.target.value)}
-                          className="w-full appearance-none bg-[#faf8f5] border border-[#e2dcce] rounded-md px-3 py-2 font-sans text-sm text-primary focus:outline-none focus:border-[#1e232a] focus:ring-1 focus:ring-[#1e232a] transition-colors"
+                          className="w-full appearance-none bg-surface border border-control/60 rounded-md px-3 py-2 font-sans text-sm text-primary focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-colors"
                         />
                       </div>
                       <span className="font-sans text-xs font-bold text-primary-muted uppercase tracking-widest hidden md:inline-block">
@@ -231,8 +231,8 @@ export function PastorAvailability() {
         </div>
 
         {/* Blackout Dates */}
-        <div className="bg-surface rounded-xl p-5 sm:p-8 border border-primary/10">
-          <div className="flex items-center gap-3 mb-6 border-b border-primary/10 pb-4">
+        <div className="bg-surface rounded-xl p-5 sm:p-8 border border-outline">
+          <div className="flex items-center gap-3 mb-6 border-b border-outline pb-4">
             <CalendarOff className="text-primary-muted shrink-0" size={22} />
             <h2 className="font-serif text-xl sm:text-2xl text-primary">Blackout Dates</h2>
           </div>
@@ -249,13 +249,13 @@ export function PastorAvailability() {
               aria-label="New blackout date"
               value={newBlackoutDate}
               onChange={(e) => setNewBlackoutDate(e.target.value)}
-              className="w-full sm:w-auto bg-background border border-primary/20 rounded px-4 py-2.5 font-sans text-sm text-primary focus:outline-none focus:border-primary/60"
+              className="w-full sm:w-auto bg-background border border-control/60 rounded px-4 py-2.5 font-sans text-sm text-primary focus:outline-none focus:border-secondary"
             />
             <button 
               type="button"
               onClick={addBlackoutDate}
               disabled={!newBlackoutDate}
-              className="w-full sm:w-auto min-h-[42px] bg-primary text-white px-5 py-2.5 rounded-md font-sans text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="w-full sm:w-auto min-h-[42px] bg-primary text-primary-fg px-5 py-2.5 rounded-md font-sans text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               Add Date
             </button>
@@ -266,7 +266,7 @@ export function PastorAvailability() {
               <span className="text-sm font-sans text-primary-muted italic">No blackout dates set.</span>
             ) : (
               blackoutDates.map(date => (
-                <div key={date} className="flex items-center gap-2 bg-background border border-primary/10 rounded-full px-4 py-1.5">
+                <div key={date} className="flex items-center gap-2 bg-background border border-outline rounded-full px-4 py-1.5">
                   <span className="font-sans text-sm text-primary">{date}</span>
                   <button 
                     type="button"
@@ -288,7 +288,7 @@ export function PastorAvailability() {
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="w-full sm:w-auto min-h-[44px] bg-primary hover:bg-primary/90 text-white font-sans text-sm font-medium px-8 py-3 rounded-md active-sink flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full sm:w-auto min-h-[44px] bg-primary hover:bg-primary/90 text-primary-fg font-sans text-sm font-medium px-8 py-3 rounded-md active-sink flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
           >
             {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
             {saving ? 'Saving...' : 'Save Availability'}

@@ -89,7 +89,7 @@ export function Popover({
             id={panelId}
             role="dialog"
             aria-labelledby={title ? titleId : undefined}
-            className={`fixed inset-x-4 bottom-4 z-[90] max-h-[80dvh] overflow-y-auto rounded-xl border border-primary/15 bg-surface p-4 sm:p-5 text-primary shadow-xl animate-in fade-in slide-in-from-bottom-2 sm:slide-in-from-top-1 duration-150 sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:mt-2 ${widthClass} ${alignClasses}`}
+            className={`fixed inset-x-4 bottom-4 z-[90] max-h-[80dvh] overflow-y-auto rounded-xl border border-outline bg-surface p-4 sm:p-5 text-primary shadow-xl animate-in fade-in slide-in-from-bottom-2 sm:slide-in-from-top-1 duration-150 sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:mt-2 ${widthClass} ${alignClasses}`}
           >
             <div className="flex items-start justify-between gap-3 mb-2">
               {title ? (

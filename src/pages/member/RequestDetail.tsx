@@ -5,18 +5,18 @@ import { db, Consultation } from "../../lib/firebase";
 import { doc, getDoc, updateDoc, collection, addDoc, query, orderBy, onSnapshot } from "firebase/firestore";
 import { ChevronLeft, FileText, Calendar, Edit2, CheckCircle2, Loader2, Video, Lock, Clock, Send, ExternalLink, Copy, Check, MapPin, X } from "lucide-react";
 import { generateGoogleCalendarUrl } from "../../lib/calendarHelper";
-import { isSyntheticMeetUrl } from "../../lib/appointmentService";
 import JoinSessionButton from "../../components/JoinSessionButton";
-import { formatDateTime, getInitials, formatMeetingMethod, buttonSizes, buttonTokens, tertiaryLinkClass } from "../../lib/canonical";
+import { formatDateTime, getInitials, formatMeetingMethod } from "../../lib/canonical";
 import { StatusBadge } from "../../components/StatusBadge";
 import { CancelConsultationModal } from "../../components/CancelConsultationModal";
 import { useToast } from "../../components/ui/ToastProvider";
 import { Popover } from "../../components/ui/Popover";
+import { formatDateKey, normalizeSlotLabel } from "../../lib/slotUtils";
 
 export function MemberRequestDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, firebaseUser } = useAuth();
   const { showToast } = useToast();
   
   const [consultation, setConsultation] = useState<any>(null);
@@ -33,9 +33,6 @@ export function MemberRequestDetail() {
 
   const [notes, setNotes] = useState<any[]>([]);
   const [newNote, setNewNote] = useState("");
-
-  const [joinState, setJoinState] = useState<'upcoming' | 'ready' | 'ended'>('upcoming');
-  const [timeToMeeting, setTimeToMeeting] = useState<string>('');
 
   useEffect(() => {
     if (!id || !user) {
@@ -75,75 +72,66 @@ export function MemberRequestDetail() {
     return () => unsubscribe();
   }, [id, user]);
 
-  useEffect(() => {
-    if (!consultation || consultation.status !== 'scheduled' || !consultation.scheduledStart) return;
-
-    const interval = setInterval(() => {
-      const now = new Date();
-      const start = new Date(consultation.scheduledStart);
-      const end = new Date(start.getTime() + 60 * 60 * 1000); // Assuming 1 hour meetings
-
-      const diff = start.getTime() - now.getTime();
-      
-      if (now > end) {
-        setJoinState('ended');
-        setTimeToMeeting('');
-      } else if (diff <= 5 * 60 * 1000) { 
-        setJoinState('ready');
-        setTimeToMeeting('');
-      } else {
-        setJoinState('upcoming');
-        const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-        const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
-        const minutes = Math.floor((diff / 1000 / 60) % 60);
-        
-        if (days > 0) setTimeToMeeting(`in ${days}d ${hours}h`);
-        else if (hours > 0) setTimeToMeeting(`in ${hours}h ${minutes}m`);
-        else setTimeToMeeting(`in ${minutes}m`);
-      }
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [consultation]);
-
   const handleUpdateTime = async () => {
     if (!consultation || !id || !newDate || !newTime) return;
+
+    const targetDate = new Date(`${newDate}T${newTime}:00`);
+    if (Number.isNaN(targetDate.getTime()) || targetDate.getTime() <= Date.now()) {
+      showToast({
+        variant: 'warning',
+        title: 'Upcoming Time Required',
+        message: 'Please select a future date and time to reschedule your consultation.',
+      });
+      return;
+    }
+
     setIsUpdatingTime(true);
-    
+
     try {
-      const selectedTime = new Date(`${newDate}T${newTime}:00`).toISOString();
-      
-      await fetch('/api/consultations/reschedule', {
+      const selectedTime = targetDate.toISOString();
+      const timeSlot = normalizeSlotLabel(newTime);
+      const idToken = firebaseUser ? await firebaseUser.getIdToken() : null;
+      if (!idToken) {
+        throw new Error('Please sign in again before rescheduling.');
+      }
+
+      const res = await fetch('/api/consultations/reschedule', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           consultationId: id,
-          selectedTime
-        })
+          selectedTime,
+          dateKey: newDate,
+          timeSlot,
+          actor: 'member',
+        }),
       });
 
-      await updateDoc(doc(db, 'consultations', id), {
-        scheduledStart: selectedTime,
-        selectedTime: selectedTime,
-        journeyTimeline: [
-          ...(consultation.journeyTimeline || []),
-          { status: 'Rescheduled', timestamp: new Date().toISOString(), description: `Meeting rescheduled to ${formatDateTime(selectedTime, 'short')} by member.` }
-        ]
-      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast({
+          variant: res.status === 409 || res.status === 400 ? 'warning' : 'error',
+          title: res.status === 409 ? 'Time Slot Unavailable' : 'Reschedule Failed',
+          message: data?.error || 'Could not update the consultation time. Please try again.',
+        });
+        return;
+      }
 
-      setConsultation({...consultation, scheduledStart: selectedTime, selectedTime: selectedTime});
       setIsEditingTime(false);
       showToast({
         variant: 'success',
         title: 'Session Rescheduled',
         message: `Updated to ${formatDateTime(selectedTime, 'short')}.`,
       });
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to update time", err);
       showToast({
         variant: 'error',
         title: 'Reschedule Failed',
-        message: 'Could not update the consultation time. Please try again.',
+        message: err?.message || 'Could not update the consultation time. Please try again.',
       });
     } finally {
       setIsUpdatingTime(false);
@@ -203,9 +191,16 @@ export function MemberRequestDetail() {
     if (!consultation || !id) return;
     setIsCancelling(true);
     try {
+      const idToken = firebaseUser ? await firebaseUser.getIdToken() : null;
+      if (!idToken) {
+        throw new Error('Please sign in again before cancelling.');
+      }
       const res = await fetch('/api/consultations/cancel', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           consultationId: id,
           cancelledBy: 'member',
@@ -229,36 +224,37 @@ export function MemberRequestDetail() {
     setIsSubmitting(true);
     
     try {
-      let googleMeetUrl = consultation.meetUrl || consultation.googleMeetUrl || consultation.meetingLink || null;
-      if (googleMeetUrl && isSyntheticMeetUrl(googleMeetUrl, id)) {
-        googleMeetUrl = null;
-      }
-      let googleEventId = consultation.calendarEventId || consultation.googleEventId || null;
-
-      if (!googleMeetUrl && (consultation.meetingMethod === 'google_meet' || consultation.meetingMethod === 'in_person')) {
-        const response = await fetch('/api/calendar/schedule', {
+      if (consultation.meetingMethod === 'zoom') {
+        const token = firebaseUser ? await firebaseUser.getIdToken() : null;
+        const zoomRes = await fetch('/api/zoom/breakout-rooms', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify({
-            consultationId: id,
-            title: `Pastoral Consultation — ${consultation.category || 'Pastoral Care'}`,
-            memberEmail: user.email,
-            leaderEmail: consultation.leaderEmail,
-            selectedTime: consultation.selectedTime || consultation.scheduledStart,
-            method: consultation.meetingMethod,
-            isMember: true,
-          })
+          body: JSON.stringify({ consultationId: id }),
         });
 
-        if (response.ok) {
-          const resText = await response.text();
-          let data: any = null;
-          try { data = JSON.parse(resText); } catch {}
-          if (data?.googleMeetUrl || data?.meetUrl) googleMeetUrl = data.meetUrl || data.googleMeetUrl;
-          if (data?.eventId || data?.calendarEventId) googleEventId = data.calendarEventId || data.eventId;
+        const zoomData = await zoomRes.json().catch(() => ({}));
+        if (!zoomRes.ok || !zoomData?.meetingUrl) {
+          throw new Error(zoomData?.error || 'Unable to assign your Zoom Breakout Room.');
         }
+
+        const timeline = [...(consultation.journeyTimeline || [])];
+        timeline.push({
+          status: 'Meeting Scheduled',
+          timestamp: new Date().toISOString(),
+          description: `Zoom Breakout Room (${zoomData?.breakoutRoom?.roomName || 'Assigned Room'}) provisioned.`
+        });
+
+        await updateDoc(doc(db, 'consultations', id), {
+          status: 'scheduled',
+          isLocked: true,
+          journeyTimeline: timeline
+        });
+
+        navigate('/member/sanctuary');
+        return;
       }
 
       const timeline = [...(consultation.journeyTimeline || [])];
@@ -271,11 +267,6 @@ export function MemberRequestDetail() {
       await updateDoc(doc(db, 'consultations', id), {
         status: 'scheduled',
         isLocked: true,
-        googleMeetUrl,
-        meetUrl: googleMeetUrl,
-        googleEventId,
-        calendarEventId: googleEventId,
-        meetingLink: googleMeetUrl,
         journeyTimeline: timeline
       });
 
@@ -394,8 +385,8 @@ export function MemberRequestDetail() {
             </div>
           )}
 
-          {/* Session Access (If Scheduled) */}
-          {consultation.status === 'scheduled' && (
+          {/* Session Access (If Scheduled or Confirmed) */}
+          {(consultation.status === 'scheduled' || consultation.status === 'confirmed') && (
             <div className="bg-[#1c202e] rounded-xl p-5 sm:p-8 text-white relative overflow-hidden shadow-lg">
               <div className="absolute top-0 right-0 w-64 h-64 bg-white/5 rounded-full blur-3xl -mr-20 -mt-20 pointer-events-none" />
               
@@ -413,6 +404,22 @@ export function MemberRequestDetail() {
                   Scheduled for {consultation.scheduledStart || consultation.selectedTime ? formatDateTime(consultation.scheduledStart || consultation.selectedTime, 'long') : 'Pending Confirmation'}
                 </p>
 
+                {consultation.meetingMethod === 'zoom' && consultation.zoomBreakoutRoom && (
+                  <div className="mb-5 bg-white/10 rounded-lg px-4 py-3 border border-white/15 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="block font-sans text-xs uppercase tracking-wider text-white/75 font-semibold">
+                        Assigned Zoom Breakout Room
+                      </span>
+                      <span className="font-sans text-sm font-semibold text-white break-words">
+                        {consultation.zoomBreakoutRoom.roomName}
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs text-white/85 shrink-0">
+                      Meeting ID: {consultation.zoomBreakoutRoom.meetingId || '2300538162'}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-4 border-t border-white/10">
                   {consultation.meetingMethod === 'in_person' ? (
                     <div className="bg-white/10 px-5 py-3 rounded-lg text-left">
@@ -423,7 +430,7 @@ export function MemberRequestDetail() {
                     <JoinSessionButton
                       consultationId={consultation.id}
                       initialMeetingLink={meetingLink}
-                      buttonText="Enter Session Room"
+                      buttonText={consultation.meetingMethod === 'zoom' ? 'Join Zoom Breakout Room' : 'Enter Session Room'}
                       loadingText="Connecting..."
                       icon={<Video size={16} />}
                       className="min-h-[44px] w-full sm:w-auto bg-white text-[#1c202e] hover:bg-white/90 px-6 py-3 rounded-lg font-sans text-sm font-bold transition-colors flex items-center justify-center gap-2 active-sink whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -456,7 +463,7 @@ export function MemberRequestDetail() {
                     <JoinSessionButton
                       consultationId={consultation.id}
                       initialMeetingLink={meetingLink}
-                      buttonText="Enter Session Room"
+                      buttonText={consultation.meetingMethod === 'zoom' ? 'Join Zoom Breakout Room' : 'Enter Session Room'}
                       loadingText="Connecting..."
                       icon={<Video size={16} />}
                       className="w-full bg-[#1c202e] text-white hover:bg-[#1c202e]/90 py-3 rounded-md font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 active-sink cursor-pointer disabled:opacity-50"
@@ -488,7 +495,15 @@ export function MemberRequestDetail() {
                     <div className="mt-4 p-4 border border-primary/10 rounded-lg bg-surface space-y-4">
                       <div>
                         <label htmlFor="reschedule-date" className="block text-xs font-semibold text-primary mb-1 uppercase tracking-wider">New Date</label>
-                        <input id="reschedule-date" aria-label="New Date" type="date" value={newDate} onChange={e => setNewDate(e.target.value)} className="w-full bg-white border border-primary/20 rounded p-2 text-sm text-primary focus:outline-none focus:border-secondary" />
+                        <input
+                          id="reschedule-date"
+                          aria-label="New Date"
+                          type="date"
+                          min={formatDateKey(new Date())}
+                          value={newDate}
+                          onChange={e => setNewDate(e.target.value)}
+                          className="w-full bg-white border border-primary/20 rounded p-2 text-sm text-primary focus:outline-none focus:border-secondary"
+                        />
                       </div>
                       <div>
                         <label htmlFor="reschedule-time" className="block text-xs font-semibold text-primary mb-1 uppercase tracking-wider">New Time</label>

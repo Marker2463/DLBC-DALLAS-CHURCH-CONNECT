@@ -1,5 +1,10 @@
+import { getApps, initializeApp } from 'firebase/app';
 import {
+  getAuth,
   GoogleAuthProvider,
+  inMemoryPersistence,
+  onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut as firebaseSignOut,
@@ -15,15 +20,117 @@ import {
 import {
   auth,
   db,
+  firebaseConfig,
   UserProfile,
   UserRole,
 } from './firebase';
 
 export interface ConsultationMeetingResponse {
   meetUrl: string;
+  hostMeetingLink?: string;
   eventId: string;
   meetingHostEmail: string;
   reused: boolean;
+  role?: 'host' | 'participant';
+}
+
+/* -------------------------------------------------------
+   In-Memory Google Calendar OAuth Access Token Cache
+   (Never stored in localStorage or sessionStorage; cleared on sign-out)
+------------------------------------------------------- */
+
+let cachedCalendarAccessToken: string | null = null;
+let cachedCalendarAccessTokenExpiresAt = 0;
+let cachedCalendarEmail: string | null = null;
+let calendarAuthListenerInitialized = false;
+
+function ensureCalendarAuthCleanupListener(): void {
+  if (calendarAuthListenerInitialized || typeof window === 'undefined') return;
+  calendarAuthListenerInitialized = true;
+  onAuthStateChanged(auth, (currentUser) => {
+    if (!currentUser) {
+      clearCachedGoogleCalendarToken();
+    }
+  });
+}
+
+export function clearCachedGoogleCalendarToken(): void {
+  cachedCalendarAccessToken = null;
+  cachedCalendarAccessTokenExpiresAt = 0;
+  cachedCalendarEmail = null;
+}
+
+export function getCachedGoogleCalendarToken(): string | null {
+  ensureCalendarAuthCleanupListener();
+  if (!cachedCalendarAccessToken) return null;
+  if (Date.now() >= cachedCalendarAccessTokenExpiresAt) {
+    clearCachedGoogleCalendarToken();
+    return null;
+  }
+  return cachedCalendarAccessToken;
+}
+
+export function hasCachedGoogleCalendarToken(): boolean {
+  return Boolean(getCachedGoogleCalendarToken());
+}
+
+export function getCachedGoogleCalendarEmail(): string | null {
+  return getCachedGoogleCalendarToken() ? cachedCalendarEmail : null;
+}
+
+function getIsolatedCalendarOAuthAuth() {
+  const existing = getApps().find((a) => a.name === 'dlbc-google-calendar-oauth');
+  const oauthApp = existing || initializeApp(firebaseConfig, 'dlbc-google-calendar-oauth');
+  return getAuth(oauthApp);
+}
+
+/**
+ * Obtains a Google Calendar OAuth access token directly via Firebase Auth Google popup
+ * inside an isolated in-memory auth instance so it never replaces the pastor's primary session
+ * and works across dynamic preview URLs, localhost, and production without redirect URI mismatch.
+ */
+export async function authorizePastorGoogleCalendarPopup(loginHint?: string): Promise<string> {
+  ensureCalendarAuthCleanupListener();
+  const oauthAuth = getIsolatedCalendarOAuthAuth();
+  await setPersistence(oauthAuth, inMemoryPersistence).catch(() => {});
+
+  const provider = new GoogleAuthProvider();
+  provider.addScope('https://www.googleapis.com/auth/calendar.events');
+
+  const cleanHint = (loginHint || auth.currentUser?.email || '').trim();
+  provider.setCustomParameters({
+    prompt: 'consent',
+    ...(cleanHint ? { login_hint: cleanHint } : {}),
+  });
+
+  try {
+    const result = await signInWithPopup(oauthAuth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const accessToken = credential?.accessToken;
+
+    if (!accessToken) {
+      throw new Error('Google did not return a Calendar access token. Please try authorizing again.');
+    }
+
+    cachedCalendarAccessToken = accessToken;
+    cachedCalendarAccessTokenExpiresAt = Date.now() + 50 * 60 * 1000;
+    cachedCalendarEmail = result.user?.email || cleanHint || null;
+
+    return accessToken;
+  } catch (err: any) {
+    if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+      throw new Error('Google Calendar authorization was cancelled before completing.');
+    }
+    if (err?.code === 'auth/popup-blocked') {
+      throw new Error('Your browser blocked the Google Calendar authorization popup. Please allow popups for this site and try again.');
+    }
+    if (err?.code === 'auth/unauthorized-domain') {
+      throw new Error('This domain is not yet authorized in Firebase Authentication settings for Google Calendar popup.');
+    }
+    throw err;
+  } finally {
+    await firebaseSignOut(oauthAuth).catch(() => {});
+  }
 }
 
 async function getFirebaseHeaders(): Promise<Record<string, string>> {
@@ -42,85 +149,133 @@ async function getFirebaseHeaders(): Promise<Record<string, string>> {
 }
 
 /**
- * Called by an approved pastor or leader from their account settings.
+ * Called by an approved pastor or leader from their account settings or prompt.
  *
- * The backend verifies their Firebase role and sends them through
- * Google's separate Calendar authorization process.
+ * Uses server-side Google OAuth when configured on a stable domain, and seamlessly
+ * authorizes via Google Calendar popup when server OAuth is unconfigured or running
+ * on an ephemeral preview domain.
  */
-export async function connectPastorGoogleCalendar(): Promise<void> {
+export async function connectPastorGoogleCalendar(loginHint?: string): Promise<'redirect' | 'popup'> {
   const headers = await getFirebaseHeaders();
+  const isEphemeralPreview =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.run.app');
 
-  const response = await fetch('/api/google/oauth/start', {
-    method: 'POST',
-    headers,
-  });
+  if (!isEphemeralPreview) {
+    const response = await fetch('/api/google/oauth/start', {
+      method: 'POST',
+      headers,
+    });
 
-  const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => ({}));
 
-  if (!response.ok || !data.authorizationUrl) {
-    throw new Error(
-      data.message || 'Unable to connect your Google Calendar.'
-    );
+    if (response.ok && data.authorizationUrl) {
+      window.location.assign(data.authorizationUrl);
+      return 'redirect';
+    }
+
+    // If explicitly forbidden (not a pastor/leader), surface that error directly
+    if (response.status === 403) {
+      throw new Error(data.message || 'Only an approved pastor or leader can connect a calendar.');
+    }
   }
 
-  window.location.assign(data.authorizationUrl);
+  // Fallback / Preview-safe path: browser popup Google Calendar authorization + backfill
+  const token = await authorizePastorGoogleCalendarPopup(loginHint);
+  await provisionPendingConsultations(token).catch(() => ({ success: true, updatedConsultationsCount: 0 }));
+  return 'popup';
 }
 
 /**
- * Checks if the current leader/pastor has connected their Google Calendar.
+ * Checks if the current leader/pastor has connected their individual Google Calendar
+ * (either via server-stored refresh token or an active in-memory browser Calendar token).
  */
 export async function getPastorGoogleCalendarStatus(): Promise<{
   connected: boolean;
+  expired?: boolean;
   email?: string | null;
   connectedAt?: string | null;
+  oauthConfigured?: boolean;
 }> {
+  const cachedToken = getCachedGoogleCalendarToken();
   try {
     const headers = await getFirebaseHeaders();
     const response = await fetch('/api/google/oauth/status', {
       method: 'GET',
       headers,
     });
-    if (!response.ok) return { connected: false };
+    if (!response.ok) {
+      return {
+        connected: Boolean(cachedToken),
+        email: cachedToken ? cachedCalendarEmail : null,
+      };
+    }
     const data = await response.json();
+    const serverConnected = Boolean(data.connected);
     return {
-      connected: Boolean(data.connected),
-      email: data.email || null,
+      connected: serverConnected || Boolean(cachedToken),
+      expired: !cachedToken && Boolean(data.expired),
+      email: data.email || (cachedToken ? cachedCalendarEmail : null),
       connectedAt: data.connectedAt || null,
+      oauthConfigured: Boolean(data.oauthConfigured),
     };
   } catch {
-    return { connected: false };
+    return {
+      connected: Boolean(cachedToken),
+      email: cachedToken ? cachedCalendarEmail : null,
+    };
   }
 }
 
 /**
- * Called by either the assigned pastor or the assigned member.
- *
- * It creates the meeting only if it does not already exist.
- * Otherwise, the backend returns the same saved Firestore URL.
+ * Pastor-only: creates the Google Calendar + Meet event on the assigned pastor's
+ * primary calendar via their stored Google OAuth credentials (or interactive browser
+ * Google Calendar authorization) and saves it in Firestore.
+ * Repeated calls return the saved canonical URL without duplicating events.
  */
 export async function createConsultationMeeting(
-  consultationId: string
+  consultationId: string,
+  options?: { allowInteractiveAuth?: boolean; loginHint?: string }
 ): Promise<ConsultationMeetingResponse> {
   if (!consultationId?.trim()) {
     throw new Error('Consultation ID is required.');
   }
 
-  const headers = await getFirebaseHeaders();
+  const sendCreateRequest = async (googleAccessToken?: string | null) => {
+    const headers = await getFirebaseHeaders();
+    const response = await fetch(
+      `/api/consultations/${encodeURIComponent(consultationId)}/meeting`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(googleAccessToken ? { googleAccessToken } : {}),
+      }
+    );
+    const data = await response.json().catch(() => ({}));
+    return { response, data };
+  };
 
-  const response = await fetch(
-    `/api/consultations/${encodeURIComponent(consultationId)}/meeting`,
-    {
-      method: 'POST',
-      headers,
+  let { response, data } = await sendCreateRequest(getCachedGoogleCalendarToken());
+
+  const needsGoogleAuth =
+    !response.ok &&
+    response.status === 422 &&
+    (data?.code === 'LEADER_GOOGLE_AUTH_REQUIRED' || data?.code === 'MEET_CONFIGURATION_ERROR');
+
+  if (needsGoogleAuth && options?.allowInteractiveAuth !== false) {
+    clearCachedGoogleCalendarToken();
+    const freshToken = await authorizePastorGoogleCalendarPopup(options?.loginHint);
+    ({ response, data } = await sendCreateRequest(freshToken));
+    if (response.ok) {
+      // Quietly backfill any other pending sessions in the same pastor queue
+      void provisionPendingConsultations(freshToken).catch(() => {});
     }
-  );
-
-  const data = await response.json().catch(() => ({}));
+  }
 
   if (!response.ok) {
     const err: any = new Error(
-      data.message || 'Unable to retrieve the consultation meeting.'
+      data.error || data.message || 'Unable to create the consultation meeting.'
     );
+    err.status = response.status;
     err.code = data.code;
     throw err;
   }
@@ -145,6 +300,7 @@ export async function createConsultationMeeting(
 
   return {
     meetUrl: data.meetUrl,
+    hostMeetingLink: data.hostMeetingLink || data.meetUrl,
     eventId: data.eventId,
     meetingHostEmail: data.meetingHostEmail || '',
     reused: Boolean(data.reused),
@@ -152,15 +308,103 @@ export async function createConsultationMeeting(
 }
 
 /**
- * Both dashboards can call this same function.
- * It navigates to the URL returned by the backend.
+ * Pastor-only: confirms a consultation and generates its Google Meet link via the Google Calendar API,
+ * seamlessly prompting for Google Calendar authorization in the browser if needed.
+ */
+export async function confirmConsultationMeeting(
+  consultationId: string,
+  options?: { allowInteractiveAuth?: boolean; loginHint?: string }
+): Promise<any> {
+  if (!consultationId?.trim()) {
+    throw new Error('Consultation ID is required.');
+  }
+
+  const sendConfirm = async (googleAccessToken?: string | null) => {
+    const headers = await getFirebaseHeaders();
+    const res = await fetch('/api/consultations/confirm', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        consultationId: consultationId.trim(),
+        ...(googleAccessToken ? { googleAccessToken } : {}),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  };
+
+  let { res, data } = await sendConfirm(getCachedGoogleCalendarToken());
+
+  const needsGoogleAuth =
+    !res.ok &&
+    res.status === 422 &&
+    (data?.code === 'LEADER_GOOGLE_AUTH_REQUIRED' ||
+      data?.code === 'MEET_LINK_REQUIRED' ||
+      data?.code === 'MEET_CONFIGURATION_ERROR');
+
+  if (needsGoogleAuth && options?.allowInteractiveAuth !== false) {
+    clearCachedGoogleCalendarToken();
+    const freshToken = await authorizePastorGoogleCalendarPopup(options?.loginHint);
+    ({ res, data } = await sendConfirm(freshToken));
+  }
+
+  if (!res.ok) {
+    const err: any = new Error(data?.error || data?.message || 'Failed to confirm consultation.');
+    err.status = res.status;
+    err.code = data?.code;
+    throw err;
+  }
+
+  return data;
+}
+
+/**
+ * Retrieves an existing consultation meeting URL for an authorized participant
+ * (assigned member or assigned pastor/leader) WITHOUT triggering Google OAuth
+ * or creating a Google Calendar event.
  */
 export async function joinConsultationMeeting(
-  consultationId: string
-): Promise<void> {
-  const meeting = await createConsultationMeeting(consultationId);
+  consultationId: string,
+  options?: { navigate?: boolean }
+): Promise<ConsultationMeetingResponse> {
+  if (!consultationId?.trim()) {
+    throw new Error('Consultation ID is required.');
+  }
 
-  window.location.assign(meeting.meetUrl);
+  const headers = await getFirebaseHeaders();
+
+  const response = await fetch('/api/consultations/join', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ consultationId: consultationId.trim() }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok || !data?.meetUrl) {
+    const err: any = new Error(
+      data.error || data.message || 'Unable to join the consultation meeting.'
+    );
+    err.status = response.status;
+    err.code = data.code;
+    err.canCreateMeeting = Boolean(data.canCreateMeeting);
+    throw err;
+  }
+
+  const meeting: ConsultationMeetingResponse = {
+    meetUrl: String(data.meetUrl).trim(),
+    hostMeetingLink: data.hostMeetingLink || String(data.meetUrl).trim(),
+    eventId: String(data.eventId || ''),
+    meetingHostEmail: String(data.meetingHostEmail || ''),
+    reused: Boolean(data.reused),
+    role: data.role === 'host' ? 'host' : 'participant',
+  };
+
+  if (options?.navigate) {
+    window.location.assign(meeting.meetUrl);
+  }
+
+  return meeting;
 }
 
 /* -------------------------------------------------------
@@ -298,14 +542,35 @@ export async function signInWithGoogle(
   };
 }
 
-export function getGoogleAccessToken(): string | null {
-  return null;
-}
+/**
+ * Calls the backend endpoint to backfill pending Google Meet consultations assigned to
+ * the authenticated pastor/leader using their individual connected Google account
+ * (or cached in-memory Google Calendar access token).
+ */
+export async function provisionPendingConsultations(explicitGoogleAccessToken?: string | null): Promise<{
+  success: boolean;
+  updatedConsultationsCount: number;
+}> {
+  const headers = await getFirebaseHeaders();
+  const googleAccessToken = explicitGoogleAccessToken || getCachedGoogleCalendarToken();
+  const response = await fetch('/api/google/provision-pending', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(googleAccessToken ? { googleAccessToken } : {}),
+  });
 
-export async function requestGoogleAccessToken(): Promise<string | null> {
-  return null;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success) {
+    throw new Error(data?.message || data?.error || 'Unable to provision pending consultation links.');
+  }
+
+  return {
+    success: true,
+    updatedConsultationsCount: Number(data.updatedConsultationsCount || 0),
+  };
 }
 
 export async function signOutGoogle(): Promise<void> {
+  clearCachedGoogleCalendarToken();
   await firebaseSignOut(auth);
 }

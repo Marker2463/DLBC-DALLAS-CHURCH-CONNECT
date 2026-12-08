@@ -6,12 +6,13 @@
         { "name": "uid", "type": "string", "description": "User ID" },
         { "name": "displayName", "type": "string", "description": "Display name" },
         { "name": "email", "type": "string", "description": "Email address" },
-        { "name": "role", "type": "string", "description": "User role: 'member', 'leader', 'pastor'" },
+        { "name": "role", "type": "string", "description": "User role: 'member', 'leader', 'pastor', 'admin'" },
         { "name": "leaderType", "type": "string", "description": "Type of leader" }
       ],
       "rules": [
-        { "allow": "read", "condition": "request.auth != null" },
-        { "allow": "write", "condition": "request.auth != null && request.auth.uid == document" }
+        { "allow": "read", "condition": "request.auth != null && (request.auth.uid == document || resource.data.role in ['leader', 'pastor'] || isAdmin())" },
+        { "allow": "create", "condition": "request.auth != null && request.auth.uid == document && request.resource.data.role == 'member'" },
+        { "allow": "update", "condition": "isAdmin() || (request.auth.uid == document && request.resource.data.role == resource.data.role)" }
       ]
     },
     {
@@ -20,23 +21,45 @@
         { "name": "id", "type": "string" },
         { "name": "memberId", "type": "string" },
         { "name": "memberName", "type": "string" },
+        { "name": "memberEmail", "type": "string" },
         { "name": "leaderId", "type": "string" },
+        { "name": "pastorId", "type": "string" },
+        { "name": "assignedPastorId", "type": "string" },
         { "name": "leaderName", "type": "string" },
+        { "name": "leaderEmail", "type": "string" },
+        { "name": "pastorEmail", "type": "string" },
         { "name": "category", "type": "string" },
         { "name": "urgency", "type": "string" },
         { "name": "reason", "type": "string" },
         { "name": "attachments", "type": "array" },
         { "name": "selectedTime", "type": "timestamp" },
+        { "name": "scheduledStart", "type": "string" },
+        { "name": "scheduledEnd", "type": "string" },
         { "name": "status", "type": "string" },
         { "name": "isLocked", "type": "boolean" },
         { "name": "googleMeetUrl", "type": "string" },
+        { "name": "hostMeetingLink", "type": "string" },
+        { "name": "meetUrl", "type": "string" },
+        { "name": "meetingLink", "type": "string" },
         { "name": "googleEventId", "type": "string" },
+        { "name": "calendarEventId", "type": "string" },
+        { "name": "eventId", "type": "string" },
+        { "name": "meetingHostId", "type": "string" },
+        { "name": "meetingHostEmail", "type": "string" },
+        { "name": "organizerEmail", "type": "string" },
+        { "name": "meetingOrganizerType", "type": "string" },
+        { "name": "meetingCoHostAssigned", "type": "boolean" },
+        { "name": "meetingSpaceAccessType", "type": "string" },
+        { "name": "meetingLinkStatus", "type": "string" },
+        { "name": "meetingCreatedAt", "type": "string" },
+        { "name": "meeting", "type": "map" },
+        { "name": "_meetingLease", "type": "map" },
         { "name": "journeyTimeline", "type": "array" }
       ],
       "rules": [
-        { "allow": "read", "condition": "request.auth != null && (resource.data.memberId == request.auth.uid || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['leader', 'pastor'])" },
+        { "allow": "read", "condition": "request.auth != null && (resource.data.memberId == request.auth.uid || resource.data.leaderId == request.auth.uid || resource.data.pastorId == request.auth.uid || resource.data.assignedPastorId == request.auth.uid || isAdmin())" },
         { "allow": "create", "condition": "request.auth != null && request.resource.data.memberId == request.auth.uid" },
-        { "allow": "update", "condition": "request.auth != null && (resource.data.memberId == request.auth.uid || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['leader', 'pastor'])" }
+        { "allow": "update", "condition": "request.auth != null && meetingFieldsUnchanged() && (isAssignedParticipant || isAdmin())" }
       ]
     },
     {
@@ -49,8 +72,8 @@
         { "name": "createdAt", "type": "timestamp" }
       ],
       "rules": [
-        { "allow": "read", "condition": "request.auth != null && (get(/databases/$(database)/documents/consultations/$(consultationId)).data.memberId == request.auth.uid || get(/databases/$(database)/documents/consultations/$(consultationId)).data.leaderId == request.auth.uid || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')" },
-        { "allow": "create", "condition": "request.auth != null && (get(/databases/$(database)/documents/consultations/$(consultationId)).data.memberId == request.auth.uid || get(/databases/$(database)/documents/consultations/$(consultationId)).data.leaderId == request.auth.uid || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')" }
+        { "allow": "read", "condition": "request.auth != null && (isAssignedParticipant || isAdmin())" },
+        { "allow": "create", "condition": "request.auth != null && request.resource.data.authorId == request.auth.uid && (isAssignedParticipant || isAdmin())" }
       ]
     },
     {
@@ -62,7 +85,98 @@
       ],
       "rules": [
         { "allow": "read", "condition": "request.auth != null" },
-        { "allow": "write", "condition": "request.auth != null && request.auth.uid == document" }
+        { "allow": "write", "condition": "request.auth != null && (request.auth.uid == document || isAdmin())" }
+      ]
+    },
+    {
+      "name": "bookedSlots",
+      "fields": [
+        { "name": "slotDocId", "type": "string" },
+        { "name": "leaderId", "type": "string" },
+        { "name": "dateKey", "type": "string" },
+        { "name": "timeSlot", "type": "string" },
+        { "name": "slotSlug", "type": "string" },
+        { "name": "scheduledStart", "type": "string" },
+        { "name": "consultationId", "type": "string" },
+        { "name": "status", "type": "string" },
+        { "name": "createdAt", "type": "string" },
+        { "name": "updatedAt", "type": "string" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "request.auth != null" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "leaderGoogleAuth",
+      "fields": [
+        { "name": "leaderUid", "type": "string" },
+        { "name": "email", "type": "string" },
+        { "name": "encryptedRefreshToken", "type": "string" },
+        { "name": "refreshToken", "type": "string" },
+        { "name": "accessToken", "type": "string" },
+        { "name": "expiryDate", "type": "number" },
+        { "name": "updatedAt", "type": "string" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "false" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "_privateGoogleOAuth",
+      "fields": [
+        { "name": "uid", "type": "string" },
+        { "name": "email", "type": "string" },
+        { "name": "encryptedRefreshToken", "type": "string" },
+        { "name": "refreshTokenUpdatedAt", "type": "string" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "false" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "googleOAuthStates",
+      "fields": [
+        { "name": "uid", "type": "string" },
+        { "name": "createdAt", "type": "string" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "false" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "pastoralMeetingRooms",
+      "fields": [
+        { "name": "scope", "type": "string" },
+        { "name": "ownerUid", "type": "string" },
+        { "name": "hostEmail", "type": "string" },
+        { "name": "meetUrl", "type": "string" },
+        { "name": "googleMeetUrl", "type": "string" },
+        { "name": "hostMeetingLink", "type": "string" },
+        { "name": "defaultMeetUrl", "type": "string" },
+        { "name": "updatedBy", "type": "string" },
+        { "name": "updatedAt", "type": "string" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "false" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "audit_logs",
+      "fields": [
+        { "name": "timestamp", "type": "string" },
+        { "name": "action", "type": "string" },
+        { "name": "targetUserId", "type": "string" },
+        { "name": "assignedRole", "type": "string" },
+        { "name": "adminEmail", "type": "string" }
+      ],
+      "rules": [
+        { "allow": "create", "condition": "isAdmin()" },
+        { "allow": "read, update, delete", "condition": "false" }
       ]
     }
   ]

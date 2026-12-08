@@ -87,7 +87,7 @@ export function TopNav() {
 
   return (
     <>
-      <header className="fixed inset-x-0 top-0 z-50 flex h-16 lg:h-20 items-center justify-between gap-2 sm:gap-4 lg:gap-6 border-b border-[#ebdcd0] bg-background px-3 sm:px-6 lg:px-8">
+      <header className="fixed inset-x-0 top-0 z-50 flex h-16 lg:h-20 items-center justify-between gap-2 sm:gap-4 lg:gap-6 border-b border-outline bg-background/95 backdrop-blur-md px-3 sm:px-6 lg:px-8 transition-colors">
         {/* Brand Identification Logo */}
         <Link 
           to={isAuthenticated ? (isAdmin ? "/admin/roles" : (isPastor ? "/pastor/dashboard" : (isLeader ? "/leader/dashboard" : "/member/dashboard"))) : "/"} 
@@ -131,13 +131,14 @@ export function TopNav() {
         </nav>
 
         {/* Identity State Actions Panel */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 justify-end">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 justify-end">
+
           {authLoading ? (
             <div className="h-9 w-20 sm:w-28 bg-primary/10 rounded-md animate-pulse" />
           ) : !isAuthenticated ? (
             <Link 
               to="/auth/login" 
-              className="bg-primary text-white text-xs sm:text-sm font-medium px-2.5 sm:px-5 py-2 sm:py-2.5 rounded-md shadow-sm hover:bg-primary/90 active:scale-[0.98] transition-all font-sans whitespace-nowrap flex items-center justify-center shrink-0 min-h-[44px]"
+              className="bg-primary text-primary-fg text-xs sm:text-sm font-medium px-2.5 sm:px-5 py-2 sm:py-2.5 rounded-md shadow-sm hover:bg-primary/90 active:scale-[0.98] transition-all font-sans whitespace-nowrap flex items-center justify-center shrink-0 min-h-[44px] xl:min-h-[40px]"
             >
               <span className="hidden min-[440px]:inline">Begin Consultation</span>
               <span className="min-[440px]:hidden">Consult</span>
@@ -145,7 +146,7 @@ export function TopNav() {
           ) : (
             <button 
               onClick={handleSignOut} 
-              className="text-xs sm:text-sm font-medium text-primary-muted hover:text-primary transition-colors font-sans cursor-pointer whitespace-nowrap px-2.5 py-1.5 rounded-md hover:bg-surface-dim min-h-[44px] flex items-center justify-center"
+              className="text-xs sm:text-sm font-medium text-primary-muted hover:text-primary transition-colors font-sans cursor-pointer whitespace-nowrap px-2.5 py-1.5 rounded-md hover:bg-surface-dim min-h-[44px] xl:min-h-[40px] flex items-center justify-center"
             >
               Log Out
             </button>
@@ -174,7 +175,7 @@ export function TopNav() {
         <>
           {/* Backdrop Scrim */}
           <div
-            className="fixed inset-0 top-16 z-40 bg-black/25 backdrop-blur-xs xl:hidden transition-opacity"
+            className="fixed inset-0 top-16 lg:top-20 z-40 bg-black/30 backdrop-blur-xs xl:hidden transition-opacity"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
@@ -182,7 +183,7 @@ export function TopNav() {
           {/* Drawer Menu */}
           <div
             id="mobile-nav-menu"
-            className="fixed inset-x-0 top-16 z-50 bg-background border-b border-[#ebdcd0] p-4 sm:p-6 shadow-xl xl:hidden max-h-[calc(100dvh-4rem)] overflow-y-auto animate-in fade-in slide-in-from-top-2 duration-200"
+            className="fixed inset-x-0 top-16 lg:top-20 z-50 bg-background border-b border-outline p-4 sm:p-6 shadow-xl xl:hidden max-h-[calc(100dvh-4rem)] lg:max-h-[calc(100dvh-5rem)] overflow-y-auto animate-in fade-in slide-in-from-top-2 duration-200"
           >
             <nav aria-label="Mobile Navigation" className="flex flex-col gap-1.5">
               {activeMenu.map((item) => (
@@ -209,12 +210,12 @@ export function TopNav() {
             </nav>
 
             {/* Mobile Action Section */}
-            <div className="mt-4 pt-4 border-t border-[#ebdcd0]">
+            <div className="mt-4 pt-4 border-t border-outline">
               {!isAuthenticated ? (
                 <Link
                   to="/auth/login"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="w-full flex items-center justify-center min-h-[44px] px-4 py-2.5 bg-primary text-white text-sm font-medium rounded-lg shadow-sm hover:bg-primary/90 transition-colors font-sans uppercase tracking-wider"
+                  className="w-full flex items-center justify-center min-h-[44px] px-4 py-2.5 bg-primary text-primary-fg text-sm font-medium rounded-lg shadow-sm hover:bg-primary/90 transition-colors font-sans uppercase tracking-wider"
                 >
                   Begin Consultation
                 </Link>

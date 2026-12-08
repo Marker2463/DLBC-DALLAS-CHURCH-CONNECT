@@ -4,7 +4,7 @@ import { QuoteFeature } from '../components/Quotes';
 
 export function Process() {
   return (
-    <div className="w-full bg-[#faf8f6] min-h-dvh text-primary pt-14 sm:pt-24 pb-24 sm:pb-32">
+    <div className="w-full bg-background min-h-dvh text-primary pt-14 sm:pt-24 pb-24 sm:pb-32">
       <div className="max-w-4xl mx-auto px-4 sm:px-6">
         <div className="text-center mb-14 sm:mb-24">
           <h1 className="font-serif text-4xl sm:text-5xl md:text-6xl mb-4 sm:mb-6 tracking-tight">The Journey of Care</h1>
@@ -13,11 +13,11 @@ export function Process() {
           </p>
         </div>
 
-        <div className="relative border-l border-primary/10 pl-8 sm:pl-14 md:pl-16 space-y-14 sm:space-y-24 ml-5 sm:ml-8">
+        <div className="relative border-l border-outline pl-8 sm:pl-14 md:pl-16 space-y-14 sm:space-y-24 ml-5 sm:ml-8">
           
           {/* Step 1 */}
           <div className="relative">
-            <div className="absolute -left-8 sm:-left-14 md:-left-16 -translate-x-1/2 top-0 w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-primary text-white flex items-center justify-center font-serif text-lg sm:text-2xl md:text-3xl shadow-xl">
+            <div className="absolute -left-8 sm:-left-14 md:-left-16 -translate-x-1/2 top-0 w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-primary text-primary-fg flex items-center justify-center font-serif text-lg sm:text-2xl md:text-3xl shadow-xl">
               1
             </div>
             <div>
@@ -42,7 +42,7 @@ export function Process() {
 
           {/* Step 2 */}
           <div className="relative">
-            <div className="absolute -left-8 sm:-left-14 md:-left-16 -translate-x-1/2 top-0 w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-primary text-white flex items-center justify-center font-serif text-lg sm:text-2xl md:text-3xl shadow-xl">
+            <div className="absolute -left-8 sm:-left-14 md:-left-16 -translate-x-1/2 top-0 w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-primary text-primary-fg flex items-center justify-center font-serif text-lg sm:text-2xl md:text-3xl shadow-xl">
               2
             </div>
             <div>
@@ -67,7 +67,7 @@ export function Process() {
 
           {/* Step 3 */}
           <div className="relative">
-            <div className="absolute -left-8 sm:-left-14 md:-left-16 -translate-x-1/2 top-0 w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-primary text-white flex items-center justify-center font-serif text-lg sm:text-2xl md:text-3xl shadow-xl">
+            <div className="absolute -left-8 sm:-left-14 md:-left-16 -translate-x-1/2 top-0 w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-primary text-primary-fg flex items-center justify-center font-serif text-lg sm:text-2xl md:text-3xl shadow-xl">
               3
             </div>
             <div>

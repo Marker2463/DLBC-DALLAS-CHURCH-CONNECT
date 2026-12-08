@@ -11,7 +11,7 @@ export function Leadership() {
           <h1 className="font-serif text-4xl sm:text-5xl md:text-6xl text-primary tracking-tight">Our Leadership</h1>
         </div>
         <div className="lg:col-span-6 lg:col-start-7">
-          <p className="font-sans text-base sm:text-lg text-primary-muted leading-relaxed border-l border-primary/10 pl-4 sm:pl-6">
+          <p className="font-sans text-base sm:text-lg text-primary-muted leading-relaxed border-l border-outline pl-4 sm:pl-6">
             Dedicated to spiritual stewardship, our pastoral team guides with wisdom, compassion, and a commitment to nurturing faith in every stage of life.
           </p>
         </div>
@@ -22,8 +22,8 @@ export function Leadership() {
         
         {/* Sarah Jenkins */}
         <div className="w-full md:w-1/2 bg-surface rounded-xl p-6 sm:p-10 halo-border flex flex-col items-start text-left group hover:-translate-y-1 transition-transform duration-300">
-          <div className="w-14 h-14 rounded-full bg-[#f4efe6] border border-[#e6dfd3] flex items-center justify-center shadow-sm mb-6 overflow-hidden">
-            <span className="font-serif text-lg text-[#2c2a29] font-medium tracking-wide">SJ</span>
+          <div className="w-14 h-14 rounded-full bg-surface-dim border border-outline flex items-center justify-center shadow-sm mb-6 overflow-hidden">
+            <span className="font-serif text-lg text-primary font-medium tracking-wide">SJ</span>
           </div>
           <h3 className="font-serif text-3xl text-primary mb-2">Sarah Jenkins</h3>
           <span className="font-sans text-xs font-bold text-secondary uppercase tracking-[0.2em] mb-6 block">Youth Leader</span>
@@ -37,8 +37,8 @@ export function Leadership() {
 
         {/* David Miller */}
         <div className="w-full md:w-1/2 bg-surface rounded-xl p-6 sm:p-10 halo-border flex flex-col items-start text-left group hover:-translate-y-1 transition-transform duration-300 md:mt-20">
-          <div className="w-14 h-14 rounded-full bg-[#f4efe6] border border-[#e6dfd3] flex items-center justify-center shadow-sm mb-6 overflow-hidden">
-            <span className="font-serif text-lg text-[#2c2a29] font-medium tracking-wide">DM</span>
+          <div className="w-14 h-14 rounded-full bg-surface-dim border border-outline flex items-center justify-center shadow-sm mb-6 overflow-hidden">
+            <span className="font-serif text-lg text-primary font-medium tracking-wide">DM</span>
           </div>
           <h3 className="font-serif text-3xl text-primary mb-2">David Miller</h3>
           <span className="font-sans text-xs font-bold text-secondary uppercase tracking-[0.2em] mb-6 block">Children Leader</span>

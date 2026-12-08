@@ -57,6 +57,25 @@ export interface Appointment {
   updatedAt: string;
 }
 
+export interface ZoomBreakoutRoom {
+  meetingId: string;
+  meetingUrl: string;
+  roomId: string;
+  roomName: string;
+  roomNumber: number;
+  leaderId?: string | null;
+  leaderName?: string | null;
+  leaderEmail?: string | null;
+  memberId?: string | null;
+  memberName?: string | null;
+  memberEmail?: string | null;
+  participants: string[];
+  zoomApiSynced: boolean;
+  status: 'assigned' | 'active' | 'closed';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Consultation {
   id: string;
   memberId: string;
@@ -81,15 +100,15 @@ export interface Consultation {
   meetingMethod?: 'zoom' | 'google_meet' | 'in_person';
   meetingLocation?: string | null;
   meetingLinkStatus?: 'pending' | 'active' | 'expired';
-  meetingLink?: string | null; // Real generated Meet link
+  meetingLink?: string | null; // Real generated Meet or Zoom link
   hostMeetingLink?: string | null; // Meeting link with host privileges for pastor/leader
   status: ConsultationStatus;
   isLocked: boolean;
   googleMeetUrl?: string | null;
   googleEventId?: string | null;
-  meetUrl?: string | null; // Central shared Google Meet URL
-  calendarEventId?: string | null; // Shared Google Calendar Event ID
-  meetingHostId?: string | null; // The actual Google account that created the event
+  meetUrl?: string | null; // Central shared Google Meet or Zoom URL
+  calendarEventId?: string | null; // Shared Google Calendar Event ID or Zoom Meeting ID
+  meetingHostId?: string | null; // The actual host account that created the event
   meetingHostEmail?: string | null;
   meetingCreatedAt?: string | null;
   createdAt?: string | null;
@@ -98,11 +117,15 @@ export interface Consultation {
   cancelledAt?: Timestamp | string | null;
   cancelledBy?: 'member' | 'leader' | null;
   cancellationReason?: string | null;
+  zoomBreakoutRoom?: ZoomBreakoutRoom | null;
   meeting?: {
     provider?: 'zoom' | 'google_meet';
     url?: string;
     hostUrl?: string;
     externalId?: string;
+    breakoutRoomId?: string;
+    breakoutRoomName?: string;
+    breakoutRoomNumber?: number;
     createdAt?: string;
     createdBy?: string;
     status?: string;

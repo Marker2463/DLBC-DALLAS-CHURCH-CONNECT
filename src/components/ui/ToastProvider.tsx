@@ -69,10 +69,10 @@ const VARIANT_STYLES: Record<
   }
 > = {
   info: {
-    container: 'bg-surface border-primary/15 text-primary',
-    iconWrapper: 'bg-primary/5 text-primary border-primary/10',
+    container: 'bg-surface border-outline text-primary',
+    iconWrapper: 'bg-primary/10 text-primary border-primary/15',
     title: 'text-primary',
-    actionBtn: 'bg-[#1c202e] text-white hover:bg-[#1c202e]/90',
+    actionBtn: 'bg-primary text-primary-fg hover:bg-primary/90',
     Icon: Info,
   },
   success: {
@@ -86,14 +86,14 @@ const VARIANT_STYLES: Record<
     container: 'bg-surface border-amber-200 text-primary',
     iconWrapper: 'bg-amber-50 text-amber-700 border-amber-200',
     title: 'text-amber-950',
-    actionBtn: 'bg-[#1c202e] text-white hover:bg-[#1c202e]/90',
+    actionBtn: 'bg-primary text-primary-fg hover:bg-primary/90',
     Icon: AlertTriangle,
   },
   error: {
     container: 'bg-surface border-red-200 text-primary',
     iconWrapper: 'bg-red-50 text-[#b93c3c] border-red-200',
     title: 'text-red-950',
-    actionBtn: 'bg-[#1c202e] text-white hover:bg-[#1c202e]/90',
+    actionBtn: 'bg-primary text-primary-fg hover:bg-primary/90',
     Icon: AlertCircle,
   },
 };

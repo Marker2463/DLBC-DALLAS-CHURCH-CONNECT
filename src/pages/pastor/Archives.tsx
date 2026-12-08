@@ -71,7 +71,7 @@ export function PastorArchives() {
       </div>
 
       <div className="bg-surface rounded-xl p-5 sm:p-8 halo-border flex flex-col">
-        <div className="flex flex-col gap-6 mb-8 border-b border-primary/10 pb-6">
+        <div className="flex flex-col gap-6 mb-8 border-b border-outline pb-6">
           <div className="flex items-center gap-3 text-primary">
             <Archive size={20} className="text-primary-muted shrink-0" />
             <h2 className="font-serif text-xl sm:text-2xl text-primary">Completed Records</h2>
@@ -88,7 +88,7 @@ export function PastorArchives() {
                 placeholder="Search by member name or session type..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-white/80 border border-[#e2dcce] text-xs px-3 py-2.5 pl-9 rounded-lg focus:ring-1 focus:ring-[#8c2e2e] outline-none transition-all text-primary placeholder:text-primary-muted"
+                className="w-full bg-background border border-control/60 text-xs px-3 py-2.5 pl-9 rounded-lg focus:ring-1 focus:ring-secondary focus:border-secondary outline-none transition-all text-primary placeholder:text-primary-muted"
               />
             </div>
             
@@ -104,7 +104,7 @@ export function PastorArchives() {
                   >
                     {label}
                     {isActive && (
-                      <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#8c2e2e]"></span>
+                      <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-secondary"></span>
                     )}
                   </button>
                 );
@@ -129,8 +129,8 @@ export function PastorArchives() {
             </div>
           ) : (
             filteredConsultations.map((consultation) => (
-              <Link key={consultation.id} to={`/pastor/request/${consultation.id}`} className="flex items-start sm:items-center gap-3.5 sm:gap-4 pb-5 border-b border-primary/5 hover:bg-primary/5 p-3 sm:p-4 rounded-lg transition-colors group">
-                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-surface-dim flex items-center justify-center font-sans text-primary shadow-sm shrink-0 uppercase text-xs sm:text-sm font-semibold border border-primary/10">
+              <Link key={consultation.id} to={`/pastor/request/${consultation.id}`} className="flex items-start sm:items-center gap-3.5 sm:gap-4 pb-5 border-b border-outline/60 hover:bg-surface-dim/50 p-3 sm:p-4 rounded-lg transition-colors group">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-surface-dim flex items-center justify-center font-sans text-primary shadow-sm shrink-0 uppercase text-xs sm:text-sm font-semibold border border-outline">
                   {getInitials(consultation.memberName)}
                 </div>
                 <div className="flex-grow min-w-0">
@@ -140,7 +140,7 @@ export function PastorArchives() {
                   </div>
                   <p className="font-sans text-xs sm:text-sm text-primary-muted break-words">{consultation.category} • {consultation.selectedTime ? formatDateTime(consultation.selectedTime, 'date') : 'No date set'}</p>
                 </div>
-                <ChevronRight size={20} className="text-primary/20 group-hover:text-secondary transition-colors shrink-0 self-center" />
+                <ChevronRight size={20} className="text-primary-subtle/70 group-hover:text-secondary transition-colors shrink-0 self-center" />
               </Link>
             ))
           )}

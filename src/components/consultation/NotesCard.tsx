@@ -48,8 +48,8 @@ export function NotesCard({
                 key={note.id} 
                 className={`p-4 rounded-xl transition-all ${
                   isSelf 
-                    ? 'bg-[#faf8f5] border border-primary/10 ml-4' 
-                    : 'bg-primary/5 mr-4 border border-primary/5'
+                    ? 'bg-background border border-outline ml-4' 
+                    : 'bg-surface-dim mr-4 border border-outline'
                 }`}
               >
                 <div className="flex justify-between items-center mb-1.5">
@@ -83,7 +83,7 @@ export function NotesCard({
           value={newNote}
           onChange={(e) => onNewNoteChange(e.target.value)}
           placeholder="Add a secure note..."
-          className="w-full bg-[#faf8f5] border border-primary/20 rounded-xl py-3 pl-4 pr-12 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-primary/60 min-h-[44px]"
+          className="w-full bg-background border border-control/60 rounded-xl py-3 pl-4 pr-12 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-primary/60 min-h-[44px]"
         />
         <button 
           type="submit" 

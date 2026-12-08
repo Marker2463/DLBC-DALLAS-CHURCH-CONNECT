@@ -81,7 +81,7 @@ export function Dashboard() {
             aria-labelledby="active-consultations-heading"
             className="lg:col-span-2 min-w-0 bg-surface rounded-xl p-5 sm:p-8 halo-border flex flex-col min-h-[360px]"
           >
-            <div className="mb-6 sm:mb-8 flex flex-col gap-3 border-b border-primary/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="mb-6 sm:mb-8 flex flex-col gap-3 border-b border-outline pb-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-center gap-3 text-primary">
                 <MessageSquare size={20} className="shrink-0 text-primary-muted" aria-hidden="true" />
                 <h2 id="active-consultations-heading" className="min-w-0 break-words font-serif text-xl sm:text-2xl text-primary">
@@ -118,12 +118,12 @@ export function Dashboard() {
                 <p className="font-sans text-base text-red-700">We couldn't load your consultations. Please refresh and try again.</p>
               </div>
             ) : consultations.length === 0 ? (
-              <div className="border border-dashed border-[#e2dcce] bg-[#faf8f3] rounded-xl p-8 text-center flex flex-col items-center justify-center my-auto">
+              <div className="border border-dashed border-outline bg-background rounded-xl p-8 text-center flex flex-col items-center justify-center my-auto">
                 <p className="font-serif text-lg text-primary mb-2">No active consultations currently scheduled.</p>
                 <p className="font-sans text-sm text-primary-subtle max-w-sm mb-4">When you request spiritual guidance, your scheduled sessions with pastoral counselors will appear here.</p>
                 <Link
                   to="/member/request"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1c202e] text-white text-xs font-semibold hover:bg-[#1c202e]/90 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-fg text-xs font-semibold hover:bg-primary/90 transition-colors"
                 >
                   Request Consultation <ChevronRight size={14} />
                 </Link>
@@ -136,7 +136,7 @@ export function Dashboard() {
                     className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-4 rounded-xl px-3 py-4 transition-colors hover:bg-primary/[0.02] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center"
                   >
                     {/* Column 1: avatar (fixed width) */}
-                    <div aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-primary/10 bg-surface-dim text-sm font-semibold uppercase text-primary shadow-sm">
+                    <div aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-outline bg-surface-dim text-sm font-semibold uppercase text-primary shadow-sm">
                       {getInitials(c.leaderName || 'Pastoral Office')}
                     </div>
 
@@ -149,7 +149,7 @@ export function Dashboard() {
                         <span className={`px-2 py-0.5 rounded text-xs shrink-0 whitespace-nowrap font-bold uppercase tracking-wider ${
                           c.urgency === 'high' ? 'bg-red-50 text-red-700 border border-red-200/50' :
                           c.urgency === 'medium' ? 'bg-yellow-50 text-yellow-700 border border-yellow-200/50' :
-                          'bg-surface-dim text-primary-muted border border-primary/10'
+                          'bg-surface-dim text-primary-muted border border-outline'
                         }`}>
                           {c.urgency || 'Normal'}
                         </span>
@@ -163,20 +163,20 @@ export function Dashboard() {
 
                     {/* Column 3: actions (right-aligned) */}
                     <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-3 sm:min-w-[12rem] sm:justify-end">
-                      {c.meetingMethod !== 'in_person' && c.status === 'scheduled' && (
+                      {c.meetingMethod !== 'in_person' && (c.status === 'scheduled' || c.status === 'confirmed') && (
                         <JoinSessionButton
                           consultationId={c.id}
-                          initialMeetingLink={c.meetingLink}
+                          initialMeetingLink={c.googleMeetUrl || c.meetUrl || c.meetingLink || (c as any).meeting?.url}
                           buttonText="Join"
                           loadingText="Joining..."
                           icon={<Video size={13} />}
                           role="member"
-                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1c202e] px-3 py-2 font-sans text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#1c202e]/90 disabled:opacity-50 sm:flex-none cursor-pointer"
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 py-2 font-sans text-xs font-semibold text-primary-fg shadow-sm transition-all hover:bg-primary/90 disabled:opacity-50 sm:flex-none cursor-pointer"
                         />
                       )}
                       <Link
                         to={`/member/request/${c.id}`}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center whitespace-nowrap rounded-lg border border-primary/10 bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary transition-all hover:bg-primary/5 sm:flex-none cursor-pointer"
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center whitespace-nowrap rounded-lg border border-outline bg-surface px-4 py-2 font-sans text-xs font-semibold text-primary transition-all hover:bg-surface-dim/60 sm:flex-none cursor-pointer"
                       >
                         View Detail
                       </Link>
@@ -193,7 +193,7 @@ export function Dashboard() {
             {/* Pastoral Connection */}
             <div className="bg-surface rounded-xl p-5 sm:p-8 halo-border">
               <div className="flex items-center gap-3 mb-6 text-primary">
-                <HeartHandshake size={20} className="text-[#b93c3c] shrink-0" />
+                <HeartHandshake size={20} className="text-secondary shrink-0" />
                 <h2 className="font-serif text-xl sm:text-2xl text-primary">Pastoral Connection</h2>
               </div>
               
@@ -203,7 +203,7 @@ export function Dashboard() {
                   All consultations and spiritual matters shared with our pastors remain strictly confidential and prayerfully held.
                 </p>
                 <div className="w-full bg-primary/5 h-1.5 rounded-full mb-3 overflow-hidden">
-                  <div className="bg-[#b93c3c] h-full rounded-full" style={{ width: '100%' }}></div>
+                  <div className="bg-secondary h-full rounded-full" style={{ width: '100%' }}></div>
                 </div>
                 <div className="flex justify-between gap-2 text-xs font-sans text-primary-muted">
                   <span>Protected Pastoral Non-Disclosure</span>
@@ -211,7 +211,7 @@ export function Dashboard() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 text-xs font-sans text-primary-muted pt-4 border-t border-primary/5">
+              <div className="flex items-center gap-2 text-xs font-sans text-primary-muted pt-4 border-t border-outline">
                 <Calendar size={14} className="shrink-0" />
                 <Link to="/member/request" className="font-semibold text-primary hover:underline">
                   Schedule next pastoral session &rarr;
@@ -231,7 +231,7 @@ export function Dashboard() {
                 aria-label="Personal prayer points or questions for pastoral counsel"
                 value={reflectionText}
                 onChange={(e) => setReflectionText(e.target.value)}
-                className="w-full h-32 bg-background border border-primary/20 rounded-md p-4 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none mb-4"
+                className="w-full h-32 bg-background border border-control/60 rounded-md p-4 font-sans text-sm text-primary placeholder:text-primary-muted focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none mb-4"
                 placeholder="Personal prayer points, scriptures, or reflections for your next consultation..."
               ></textarea>
               <div className="mt-auto flex justify-end">
@@ -250,12 +250,12 @@ export function Dashboard() {
       
       {/* Spiritual Vitality Section (Matching Pastor Dashboard) */}
       <div>
-        <h2 className="font-serif text-2xl text-primary mb-8 border-b border-primary/10 pb-4">Spiritual Vitality</h2>
+        <h2 className="font-serif text-2xl text-primary mb-8 border-b border-outline pb-4">Spiritual Vitality</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           
           {/* Sabbath Rhythm */}
           <div className="group cursor-pointer">
-            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative">
+            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative border border-outline/60">
               <img 
                 src={studyImg} 
                 alt="Quiet study space for reflection and prayer" 
@@ -263,9 +263,9 @@ export function Dashboard() {
                 height={257}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
               />
-              <div className="absolute inset-0 bg-primary/10 group-hover:bg-transparent transition-colors duration-500"></div>
+              <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-500"></div>
               <div className="absolute bottom-4 left-4">
-                <span className="bg-white/95 backdrop-blur-sm text-primary font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Pastoral Guidance</span>
+                <span className="bg-surface/95 backdrop-blur-sm text-primary border border-outline/80 shadow-sm font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Pastoral Guidance</span>
               </div>
             </div>
             <h3 className="font-serif text-xl text-primary mb-2">Sabbath Rhythm &amp; Rest</h3>
@@ -274,7 +274,7 @@ export function Dashboard() {
 
           {/* Sanctuary Fellowship */}
           <div className="group cursor-pointer">
-            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative">
+            <div className="aspect-[21/9] rounded-xl overflow-hidden mb-4 relative border border-outline/60">
               <img 
                 src={pewsImg} 
                 alt="Church pews in the sanctuary" 
@@ -282,9 +282,9 @@ export function Dashboard() {
                 height={257}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
               />
-              <div className="absolute inset-0 bg-primary/20 group-hover:bg-primary/10 transition-colors duration-500"></div>
+              <div className="absolute inset-0 bg-black/15 group-hover:bg-black/5 transition-colors duration-500"></div>
               <div className="absolute bottom-4 left-4">
-                <span className="bg-white/95 backdrop-blur-sm text-primary font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Sanctuary Worship</span>
+                <span className="bg-surface/95 backdrop-blur-sm text-primary border border-outline/80 shadow-sm font-sans text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded">Sanctuary Worship</span>
               </div>
             </div>
             <h3 className="font-serif text-xl text-primary mb-2">Sanctuary Gatherings &amp; Fellowship</h3>

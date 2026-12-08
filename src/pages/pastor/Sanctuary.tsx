@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Lock, Video, Calendar, Clock, ArrowRight, ExternalLink, FileText, CheckCircle2, User, Loader2, RefreshCw, MapPin } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/AuthContext';
-import { db, Consultation } from '../../lib/firebase';
+import { Consultation, db } from '../../lib/firebase';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import JoinSessionButton from '../../components/JoinSessionButton';
 import { formatDateTime, getInitials, tertiaryLinkClass } from '../../lib/canonical';
@@ -11,7 +11,6 @@ import { PageTitle } from '../../components/PageTitle';
 import { UpcomingConsultationBanner } from '../../components/UpcomingConsultationBanner';
 import { FormatChip } from '../../components/FormatChip';
 import { RosterFilterChips, FilterKey, matchesRosterFilter } from '../../components/RosterFilterChips';
-
 const FILTER_EMPTY_NAMES: Record<FilterKey, string> = {
   all: 'all cases',
   scheduled: 'scheduled',
@@ -64,7 +63,7 @@ export function PastorSanctuary() {
   const filteredSessions = sessions.filter(s => matchesRosterFilter(s.status, filter));
 
   return (
-    <div className="min-h-screen bg-[#faf8f5] pb-28 sm:pb-40">
+    <div className="min-h-screen bg-background pb-28 sm:pb-40">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-10 sm:pt-16">
         
         {/* Breadcrumbs */}
@@ -104,7 +103,7 @@ export function PastorSanctuary() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
               <h2 className="font-sans text-sm font-bold uppercase tracking-widest text-primary">
-                Assigned Consultations &amp; Session Roster
+               Session Roster
               </h2>
               <p className="font-sans text-xs text-primary-muted mt-0.5">
                 {filteredSessions.length} total
@@ -115,9 +114,9 @@ export function PastorSanctuary() {
             <RosterFilterChips activeFilter={filter} onFilterChange={setFilter} />
           </div>
 
-          <div className="bg-white rounded-xl border border-primary/10 overflow-hidden shadow-sm">
+          <div className="bg-surface rounded-xl border border-outline overflow-hidden shadow-sm">
             {/* Mobile Card Layout */}
-            <div className="md:hidden divide-y divide-primary/10">
+            <div className="md:hidden divide-y divide-outline">
               {loading ? (
                 <div className="px-4 py-12 text-center text-primary-muted text-sm">
                   <Loader2 className="animate-spin mx-auto mb-2 text-primary-muted" size={24} />
@@ -134,7 +133,7 @@ export function PastorSanctuary() {
                     <div key={session.id} className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-9 h-9 rounded-full bg-[#1c202e]/10 text-primary font-serif flex items-center justify-center text-sm shrink-0">
+                          <div className="w-9 h-9 rounded-full bg-surface-dim border border-outline text-primary font-serif flex items-center justify-center text-sm shrink-0">
                             {session.memberName ? session.memberName.charAt(0).toUpperCase() : <User size={14} />}
                           </div>
                           <div className="min-w-0">
@@ -162,20 +161,21 @@ export function PastorSanctuary() {
                       </div>
 
                       <div className="flex items-center gap-2 pt-1">
-                        {!isInPerson && session.status === 'scheduled' && (
+                        {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                           <JoinSessionButton
                             consultationId={session.id}
-                            initialMeetingLink={session.meetingLink}
+                            initialMeetingLink={session.hostMeetingLink || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                             buttonText="Join"
                             loadingText="Joining..."
+                            role="pastor"
                             icon={<Video size={13} />}
                             showTestButton={false}
-                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 px-3 py-2 bg-[#1c202e] text-white text-xs font-semibold rounded-lg hover:bg-[#1c202e]/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75 whitespace-nowrap"
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 px-3 py-2 bg-primary text-primary-fg text-xs font-semibold rounded-lg hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75 whitespace-nowrap"
                           />
                         )}
                         <Link
                           to={`/pastor/request/${session.id}`}
-                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 px-3 py-2 bg-[#faf8f5] hover:bg-primary/5 text-primary text-xs font-semibold rounded-lg border border-primary/15 transition-colors whitespace-nowrap"
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 px-3 py-2 bg-background hover:bg-surface-dim/70 text-primary text-xs font-semibold rounded-lg border border-outline transition-colors whitespace-nowrap"
                         >
                           Details
                           <ArrowRight size={12} />
@@ -191,7 +191,7 @@ export function PastorSanctuary() {
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left font-sans text-sm">
                 <thead>
-                  <tr className="border-b border-primary/10 bg-[#faf8f5]">
+                  <tr className="border-b border-outline bg-surface-dim/40">
                     <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Date &amp; Time</th>
                     <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Member</th>
                     <th className="px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider">Session Category</th>
@@ -200,7 +200,7 @@ export function PastorSanctuary() {
                     <th className="w-48 px-6 py-4 font-semibold text-primary-muted text-xs uppercase tracking-wider text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-primary/5">
+                <tbody className="divide-y divide-outline/60">
                   {loading ? (
                     <tr>
                       <td colSpan={6} className="px-6 py-12 text-center text-primary-muted">
@@ -233,7 +233,7 @@ export function PastorSanctuary() {
 
                           <td className="px-6 py-4 whitespace-nowrap">
                             <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-full bg-[#1c202e]/10 text-primary font-serif flex items-center justify-center text-sm">
+                              <div className="w-8 h-8 rounded-full bg-surface-dim border border-outline text-primary font-serif flex items-center justify-center text-sm">
                                 {session.memberName ? session.memberName.charAt(0).toUpperCase() : <User size={14} />}
                               </div>
                               <span className="text-primary font-medium">
@@ -263,21 +263,22 @@ export function PastorSanctuary() {
 
                           <td className="px-6 py-4 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-2">
-                              {!isInPerson && session.status === 'scheduled' && (
+                              {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                                 <JoinSessionButton
                                   consultationId={session.id}
-                                  initialMeetingLink={session.meetingLink}
+                                  initialMeetingLink={session.hostMeetingLink || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                                   buttonText="Join"
                                   loadingText="Joining..."
+                                  role="pastor"
                                   icon={<Video size={13} />}
                                   showTestButton={false}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#1c202e] text-white text-xs font-semibold rounded hover:bg-[#1c202e]/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75"
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-primary text-primary-fg text-xs font-semibold rounded hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-75"
                                 />
                               )}
                               
                               <Link
                                 to={`/pastor/request/${session.id}`}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#faf8f5] hover:bg-primary/5 text-primary text-xs font-semibold rounded border border-primary/15 transition-colors"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-background hover:bg-surface-dim/70 text-primary text-xs font-semibold rounded border border-outline transition-colors"
                               >
                                 Details
                                 <ArrowRight size={12} />
@@ -298,9 +299,9 @@ export function PastorSanctuary() {
         <section aria-labelledby="pastoral-support-heading">
           <h2 id="pastoral-support-heading" className="sr-only">Pastoral Support &amp; Covenant Pillars</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 shadow-sm flex flex-col justify-between">
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline shadow-sm flex flex-col justify-between">
               <div>
-                <Lock className="text-[#b93c3c] mb-3" size={22} />
+                <Lock className="text-secondary mb-3" size={22} />
                 <h3 className="font-serif text-xl text-primary mb-1">Encrypted Confidentiality</h3>
                 <p className="font-sans text-sm text-primary-muted leading-relaxed">
                   All consultation notes and pastoral reflections remain strictly confidential between you and the member.
@@ -311,9 +312,9 @@ export function PastorSanctuary() {
               </Link>
             </div>
 
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 shadow-sm flex flex-col justify-between">
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline shadow-sm flex flex-col justify-between">
               <div>
-                <Calendar className="text-[#b93c3c] mb-3" size={22} />
+                <Calendar className="text-secondary mb-3" size={22} />
                 <h3 className="font-serif text-xl text-primary mb-1">Calendar Integration</h3>
                 <p className="font-sans text-sm text-primary-muted leading-relaxed">
                   Sessions sync directly with your Google Calendar with automatic meeting link generation and reminders.
@@ -324,9 +325,9 @@ export function PastorSanctuary() {
               </Link>
             </div>
 
-            <div className="bg-white rounded-xl p-6 sm:p-8 border border-primary/10 shadow-sm flex flex-col justify-between">
+            <div className="bg-surface rounded-xl p-6 sm:p-8 border border-outline shadow-sm flex flex-col justify-between">
               <div>
-                <FileText className="text-[#b93c3c] mb-3" size={22} />
+                <FileText className="text-secondary mb-3" size={22} />
                 <h3 className="font-serif text-xl text-primary mb-1">Pastoral Case Notes</h3>
                 <p className="font-sans text-sm text-primary-muted leading-relaxed">
                   Record spiritual notes, scriptural passages, and prayer points securely during or after each consultation.
