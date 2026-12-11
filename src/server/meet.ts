@@ -5,6 +5,11 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { getAdminFirestore } from './firebaseAdmin';
 import { getCalendarClient, OAuth2Client, type calendar_v3 } from './googleLoader';
 import { isSyntheticMeetUrl } from '../lib/meetUrlUtils';
+import {
+  createConsultationZoomMeetingAsLeader,
+  getZoomConsultationMeetingForJoin,
+  isValidZoomJoinUrl,
+} from './zoom';
 
 type GoogleOAuth2Client = OAuth2Client;
 
@@ -1068,12 +1073,13 @@ export function buildCanonicalMeetingUpdatePayload(params: {
   const cohostAssigned = Boolean(params.cohostAssigned);
 
   const payload: Record<string, any> = {
+    meetingProvider: provider,
     meetUrl: attendeeUrl,
-    googleMeetUrl: attendeeUrl,
+    googleMeetUrl: provider === 'google_meet' ? attendeeUrl : null,
     meetingLink: attendeeUrl,
-    hostMeetingLink: hostUrl,
+    hostMeetingLink: provider === 'google_meet' ? hostUrl : null,
     calendarEventId: eventId || null,
-    googleEventId: eventId || null,
+    googleEventId: provider === 'google_meet' ? (eventId || null) : null,
     eventId: eventId || null,
     meetingLinkStatus: 'active',
     meetingCreatedAt: params.existingCreatedAt || nowIso,
@@ -1083,7 +1089,7 @@ export function buildCanonicalMeetingUpdatePayload(params: {
     meeting: {
       provider,
       url: attendeeUrl,
-      hostUrl,
+      ...(provider === 'google_meet' ? { hostUrl } : {}),
       externalId: eventId,
       organizerEmail: params.meetingHostEmail || null,
       organizerType,
@@ -1174,16 +1180,14 @@ export interface ConsultationMeetingCallerInput {
   callerEmailVerified?: boolean;
   callerName?: string | null;
   googleAccessToken?: string | null;
-  zoomResolver?: (args: { topic: string; startTimeIso: string; durationMinutes: number }) => Promise<{
-    joinUrl: string;
-    startUrl: string;
-    meetingId: string;
-  }>;
+  provider?: 'google_meet' | 'zoom';
 }
 
 export interface ResolveConsultationMeetingResult {
+  meetingProvider: 'google_meet' | 'zoom';
   meetUrl: string;
-  hostMeetingLink: string;
+  zoomJoinUrl?: string;
+  hostMeetingLink?: string;
   eventId: string;
   meetingHostEmail: string;
   organizerType: 'leader_oauth' | 'manual';
@@ -1272,6 +1276,41 @@ export async function getConsultationMeetingForJoin(
     );
   }
 
+  const provider: 'google_meet' | 'zoom' =
+    data.meetingProvider === 'zoom' ||
+    data.meeting?.provider === 'zoom' ||
+    data.meetingMethod === 'zoom'
+      ? 'zoom'
+      : 'google_meet';
+
+  // Zoom meetings: members get ONLY zoomJoinUrl (never start_url);
+  // assigned pastors get a fresh start_url via their own Zoom OAuth.
+  // NEVER silently create a Zoom meeting during Join.
+  if (provider === 'zoom') {
+    const zoomJoin = await getZoomConsultationMeetingForJoin(
+      {
+        consultationId: cleanId,
+        data,
+        isAssignedLeader,
+        callerUid: input.callerUid,
+      },
+      { firestore }
+    );
+    return {
+      meetingProvider: 'zoom',
+      meetUrl: isAssignedLeader ? (zoomJoin.startUrl || zoomJoin.joinUrl) : zoomJoin.joinUrl,
+      zoomJoinUrl: zoomJoin.joinUrl,
+      ...(isAssignedLeader && zoomJoin.startUrl ? { hostMeetingLink: zoomJoin.startUrl } : {}),
+      eventId: zoomJoin.zoomMeetingId,
+      meetingHostEmail: zoomJoin.meetingHostEmail,
+      organizerType: 'leader_oauth',
+      cohostAssigned: false,
+      accessType: 'RESTRICTED',
+      reused: true,
+      isHostCaller: isAssignedLeader,
+    };
+  }
+
   const existing = extractValidStoredMeetingUrls(data, cleanId);
   if (existing.attendeeUrl) {
     const resolvedHost = existing.hostUrl || existing.attendeeUrl;
@@ -1293,49 +1332,15 @@ export async function getConsultationMeetingForJoin(
     const existingCohost = Boolean(data.meetingCoHostAssigned ?? data.meeting?.cohostAssigned);
 
     return {
+      meetingProvider: 'google_meet',
       meetUrl: isAssignedLeader ? resolvedHost : existing.attendeeUrl,
-      hostMeetingLink: resolvedHost,
+      ...(isAssignedLeader ? { hostMeetingLink: resolvedHost } : {}),
       eventId: existingEventId,
       meetingHostEmail: existingHostEmail,
       organizerType: existingOrganizerType,
       cohostAssigned: existingCohost,
       accessType: 'RESTRICTED',
       reused: true,
-      isHostCaller: isAssignedLeader,
-    };
-  }
-
-  // Zoom breakout rooms use Zoom Server-to-Server credentials (unrelated to Google Meet)
-  if (data.meetingMethod === 'zoom' && input.zoomResolver) {
-    const startDate = new Date(data.scheduledStart || data.selectedTime || data.scheduledAt || Date.now());
-    const durationMins = Number(data.durationMinutes) > 0 ? Number(data.durationMinutes) : 45;
-    const zoomRes = await input.zoomResolver({
-      topic: `${data.category || 'Pastoral Guidance'} - ${data.memberName || 'Member'}`,
-      startTimeIso: startDate.toISOString(),
-      durationMinutes: durationMins,
-    });
-    const canonicalUpdate = buildCanonicalMeetingUpdatePayload({
-      meetUrl: zoomRes.joinUrl,
-      hostMeetingLink: zoomRes.startUrl,
-      eventId: zoomRes.meetingId,
-      provider: 'zoom',
-      meetingHostId: data.pastorId || data.leaderId || null,
-      meetingHostEmail: data.leaderEmail || data.pastorEmail || null,
-      organizerType: 'leader_oauth',
-      accessType: 'RESTRICTED',
-      createdBy: input.callerUid,
-      existingCreatedAt: data.meetingCreatedAt || data.meeting?.createdAt || null,
-    });
-    await docRef.update(canonicalUpdate);
-    return {
-      meetUrl: isAssignedLeader ? zoomRes.startUrl : zoomRes.joinUrl,
-      hostMeetingLink: zoomRes.startUrl,
-      eventId: zoomRes.meetingId,
-      meetingHostEmail: data.leaderEmail || data.pastorEmail || '',
-      organizerType: 'leader_oauth',
-      cohostAssigned: false,
-      accessType: 'RESTRICTED',
-      reused: false,
       isHostCaller: isAssignedLeader,
     };
   }
@@ -1409,6 +1414,37 @@ export async function createConsultationMeetingAsLeader(
     );
   }
 
+  const requestedMethod =
+    input.provider ||
+    (data.meetingProvider === 'zoom' || data.meeting?.provider === 'zoom' || data.meetingMethod === 'zoom'
+      ? 'zoom'
+      : 'google_meet');
+
+  if (requestedMethod === 'zoom') {
+    const zoomResult = await createConsultationZoomMeetingAsLeader(
+      {
+        consultationId: cleanId,
+        callerUid: input.callerUid,
+        callerEmail: input.callerEmail,
+        callerEmailVerified: input.callerEmailVerified,
+      },
+      { firestore }
+    );
+    return {
+      meetingProvider: 'zoom',
+      meetUrl: zoomResult.startUrl,
+      zoomJoinUrl: zoomResult.joinUrl,
+      hostMeetingLink: zoomResult.startUrl,
+      eventId: zoomResult.zoomMeetingId,
+      meetingHostEmail: zoomResult.hostEmail,
+      organizerType: 'leader_oauth',
+      cohostAssigned: false,
+      accessType: 'RESTRICTED',
+      reused: zoomResult.reused,
+      isHostCaller: true,
+    };
+  }
+
   const inFlightKey = `create:${cleanId}`;
   if (inFlightCreateRequests.has(inFlightKey)) {
     return inFlightCreateRequests.get(inFlightKey)!;
@@ -1418,7 +1454,7 @@ export async function createConsultationMeetingAsLeader(
 
     // 1. Reuse existing canonical Firestore URL without creating a duplicate Calendar event
     const existing = extractValidStoredMeetingUrls(data, cleanId);
-    if (existing.attendeeUrl) {
+    if (existing.attendeeUrl && !isValidZoomJoinUrl(existing.attendeeUrl)) {
       const resolvedHost = existing.hostUrl || existing.attendeeUrl;
       const existingEventId =
         data.calendarEventId ||
@@ -1438,6 +1474,7 @@ export async function createConsultationMeetingAsLeader(
       const existingCohost = Boolean(data.meetingCoHostAssigned ?? data.meeting?.cohostAssigned);
 
       return {
+        meetingProvider: 'google_meet',
         meetUrl: resolvedHost,
         hostMeetingLink: resolvedHost,
         eventId: existingEventId,
@@ -1460,7 +1497,7 @@ export async function createConsultationMeetingAsLeader(
       }
       const d = sfDoc.data() || {};
       const rechecked = extractValidStoredMeetingUrls(d, cleanId);
-      if (rechecked.attendeeUrl) {
+      if (rechecked.attendeeUrl && !isValidZoomJoinUrl(rechecked.attendeeUrl)) {
         return {
           type: 'existing' as const,
           url: rechecked.attendeeUrl,
@@ -1491,6 +1528,7 @@ export async function createConsultationMeetingAsLeader(
 
     if (leaseResult.type === 'existing') {
       return {
+        meetingProvider: 'google_meet',
         meetUrl: leaseResult.hostUrl,
         hostMeetingLink: leaseResult.hostUrl,
         eventId: leaseResult.eventId,
@@ -1509,9 +1547,10 @@ export async function createConsultationMeetingAsLeader(
         const pollSnap = await docRef.get();
         const pd = pollSnap.data() || {};
         const polled = extractValidStoredMeetingUrls(pd, cleanId);
-        if (polled.attendeeUrl) {
+        if (polled.attendeeUrl && !isValidZoomJoinUrl(polled.attendeeUrl)) {
           const resolvedHost = polled.hostUrl || polled.attendeeUrl;
           return {
+            meetingProvider: 'google_meet',
             meetUrl: resolvedHost,
             hostMeetingLink: resolvedHost,
             eventId: pd.calendarEventId || pd.googleEventId || pd.eventId || `firebase-${cleanId}`,
@@ -1543,7 +1582,6 @@ export async function createConsultationMeetingAsLeader(
     }
     const endDate = new Date(startDate.getTime() + durationMins * 60_000);
 
-    const method = data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet';
     const pastorId = String(data.pastorId || data.leaderId || data.assignedPastorId || input.callerUid).trim();
 
     let resolvedLeaderEmail = normalizeEmail(data.leaderEmail || data.pastorEmail);
@@ -1577,43 +1615,28 @@ export async function createConsultationMeetingAsLeader(
     let cohostAssigned = false;
 
     try {
-      if (method === 'zoom') {
-        if (!input.zoomResolver) {
-          throw new Error('Zoom meeting resolver not available.');
-        }
-        const zoomRes = await input.zoomResolver({
-          topic: `${data.category || 'Pastoral Guidance'} - ${data.memberName || 'Member'}`,
-          startTimeIso: startDate.toISOString(),
-          durationMinutes: durationMins,
-        });
-        meetingUrl = zoomRes.joinUrl;
-        hostUrl = zoomRes.startUrl;
-        externalId = zoomRes.meetingId;
-        resolvedHostEmail = resolvedLeaderEmail || '';
-      } else {
-        const hosted = await createHostedMeeting(
-          {
-            consultationId: cleanId,
-            leaderUid: pastorId,
-            startIso: startDate.toISOString(),
-            endIso: endDate.toISOString(),
-            memberEmail: resolvedMemberEmail,
-            leaderEmail: resolvedLeaderEmail || normalizeEmail(input.callerEmail),
-            category: data.category || 'Spiritual Guidance',
-            leaderName: resolvedLeaderName,
-            memberName: data.memberName || 'Member',
-            existingEventId: data.calendarEventId || data.googleEventId || data.meeting?.externalId || null,
-            googleAccessToken: input.googleAccessToken || null,
-          },
-          deps
-        );
+      const hosted = await createHostedMeeting(
+        {
+          consultationId: cleanId,
+          leaderUid: pastorId,
+          startIso: startDate.toISOString(),
+          endIso: endDate.toISOString(),
+          memberEmail: resolvedMemberEmail,
+          leaderEmail: resolvedLeaderEmail || normalizeEmail(input.callerEmail),
+          category: data.category || 'Spiritual Guidance',
+          leaderName: resolvedLeaderName,
+          memberName: data.memberName || 'Member',
+          existingEventId: data.calendarEventId || data.googleEventId || data.meeting?.externalId || null,
+          googleAccessToken: input.googleAccessToken || null,
+        },
+        deps
+      );
 
-        meetingUrl = hosted.meetUrl;
-        hostUrl = hosted.meetUrl;
-        externalId = hosted.eventId;
-        resolvedHostEmail = hosted.hostEmail;
-        cohostAssigned = hosted.cohostAssigned;
-      }
+      meetingUrl = hosted.meetUrl;
+      hostUrl = hosted.meetUrl;
+      externalId = hosted.eventId;
+      resolvedHostEmail = hosted.hostEmail;
+      cohostAssigned = hosted.cohostAssigned;
     } catch (providerErr: any) {
       await docRef.update({
         _meetingLease: null,
@@ -1626,7 +1649,7 @@ export async function createConsultationMeetingAsLeader(
       meetUrl: meetingUrl,
       hostMeetingLink: hostUrl,
       eventId: externalId,
-      provider: method,
+      provider: 'google_meet',
       meetingHostId: pastorId,
       meetingHostEmail: resolvedHostEmail || null,
       organizerType,
@@ -1635,6 +1658,9 @@ export async function createConsultationMeetingAsLeader(
       createdBy: data.meeting?.createdBy || input.callerUid,
       existingCreatedAt: data.meetingCreatedAt || data.meeting?.createdAt || null,
     });
+
+    canonicalUpdate.meetingMethod = 'google_meet';
+    canonicalUpdate.meetingProvider = 'google_meet';
 
     if (status === 'submitted' || status === 'under_review') {
       canonicalUpdate.status = 'scheduled';
@@ -1646,6 +1672,7 @@ export async function createConsultationMeetingAsLeader(
     });
 
     return {
+      meetingProvider: 'google_meet',
       meetUrl: hostUrl,
       hostMeetingLink: hostUrl,
       eventId: externalId,

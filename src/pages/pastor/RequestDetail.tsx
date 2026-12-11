@@ -11,7 +11,8 @@ import {
   MapPin,
   X,
   Edit2,
-  Save
+  Save,
+  AlertCircle
 } from 'lucide-react';
 import { useAuth } from '../../lib/AuthContext';
 import { db, Consultation } from '../../lib/firebase';
@@ -27,6 +28,12 @@ import {
   createConsultationMeeting,
   getPastorGoogleCalendarStatus,
 } from '../../lib/googleMeetClient';
+import {
+  connectPastorZoomPopup,
+  createConsultationZoomMeeting,
+  getPastorZoomStatus,
+  type PastorZoomStatus,
+} from '../../lib/zoomMeetClient';
 
 // Shared Consultation Components
 import { 
@@ -49,9 +56,14 @@ export function PastorRequestDetail() {
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(new Date());
 
-  // Meeting finalization & confirmation state
+  // Meeting provider selection & OAuth connection states
+  const [selectedProvider, setSelectedProvider] = useState<'google_meet' | 'zoom'>('google_meet');
+  const [providerInitialized, setProviderInitialized] = useState(false);
+  const [zoomStatus, setZoomStatus] = useState<PastorZoomStatus | null>(null);
   const [isSubmittingFinalize, setIsSubmittingFinalize] = useState(false);
   const [needsMeetSetup, setNeedsMeetSetup] = useState(false);
+  const [needsZoomSetup, setNeedsZoomSetup] = useState(false);
+  const [isConnectingZoom, setIsConnectingZoom] = useState(false);
 
   // Meeting copy & direct Firebase Meet link edit state
   const [copiedLink, setCopiedLink] = useState(false);
@@ -65,6 +77,13 @@ export function PastorRequestDetail() {
   }, []);
 
   useEffect(() => {
+    if (!user) return;
+    getPastorZoomStatus()
+      .then((res) => setZoomStatus(res))
+      .catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
     if (!id || !user) {
       if (!user) setLoading(false);
       return;
@@ -76,6 +95,23 @@ export function PastorRequestDetail() {
           const data = docSnap.data() as Consultation;
           const consultObj = { ...data, id: docSnap.id };
           setConsultation(consultObj);
+          const storedProvider =
+            consultObj.meetingProvider === 'zoom' || consultObj.meetingMethod === 'zoom'
+              ? 'zoom'
+              : 'google_meet';
+          setProviderInitialized((alreadyInit) => {
+            if (!alreadyInit) {
+              setSelectedProvider(storedProvider);
+              return true;
+            }
+            // If a meeting link already exists on the document, keep UI synced to that provider
+            if (consultObj.zoomMeetingId || consultObj.zoomJoinUrl) {
+              setSelectedProvider('zoom');
+            } else if (consultObj.googleEventId || consultObj.googleMeetUrl) {
+              setSelectedProvider('google_meet');
+            }
+            return alreadyInit;
+          });
         }
         setLoading(false);
       },
@@ -87,15 +123,26 @@ export function PastorRequestDetail() {
     return () => unsub();
   }, [id, user]);
 
-  const rawMeetingLink = consultation?.meetUrl || consultation?.googleMeetUrl || consultation?.meetingLink || (consultation as any)?.meeting?.url;
+  const rawMeetingLink =
+    consultation?.zoomJoinUrl ||
+    consultation?.meetUrl ||
+    consultation?.googleMeetUrl ||
+    consultation?.meetingLink ||
+    (consultation as any)?.meeting?.url;
   const meetingLink = rawMeetingLink ? rawMeetingLink.trim() : null;
+  const effectiveProvider: 'google_meet' | 'zoom' =
+    consultation?.zoomMeetingId || consultation?.zoomJoinUrl
+      ? 'zoom'
+      : consultation?.googleEventId || consultation?.googleMeetUrl
+        ? 'google_meet'
+        : selectedProvider;
   const autoProvisionedIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!id || !consultation || meetingLink) return;
     const status = String(consultation.status || '').toLowerCase().trim();
     if (status === 'cancelled' || status === 'canceled' || status === 'completed' || status === 'archived') return;
-    if (consultation.meetingMethod === 'in_person' || consultation.meetingMethod === 'zoom') return;
+    if (consultation.meetingMethod === 'in_person' || consultation.meetingMethod === 'zoom' || consultation.meetingProvider === 'zoom') return;
     if (autoProvisionedIdRef.current === id) return;
     autoProvisionedIdRef.current = id;
 
@@ -145,7 +192,7 @@ export function PastorRequestDetail() {
   const [isCreatingMeetLink, setIsCreatingMeetLink] = useState(false);
 
   /**
-   * Finalize & Confirm Consultation on the server (generates Meet link via assigned pastor's Google account)
+   * Finalize & Confirm Consultation on the server using the selected provider (Google Meet or Zoom)
    */
   const handleFinalizeMeeting = async () => {
     if (!consultation || !id) return;
@@ -157,18 +204,40 @@ export function PastorRequestDetail() {
         throw new Error('Please sign in again before confirming.');
       }
 
+      const providerForConfirm =
+        consultation.meetingMethod === 'in_person' ? undefined : effectiveProvider;
+
       await confirmConsultationMeeting(id, {
         allowInteractiveAuth: true,
         loginHint: user?.email,
+        meetingProvider: providerForConfirm,
       });
 
       setNeedsMeetSetup(false);
+      setNeedsZoomSetup(false);
       showToast({
         variant: 'success',
         title: 'Appointment Confirmed',
-        message: 'The consultation is scheduled and the Google Meet link is saved in Firebase.',
+        message:
+          providerForConfirm === 'zoom'
+            ? 'The consultation is scheduled and your Zoom meeting has been created.'
+            : 'The consultation is scheduled and the Google Meet link is saved in Firebase.',
       });
     } catch (err: any) {
+      if (
+        err?.status === 422 &&
+        (err?.code === 'LEADER_ZOOM_AUTH_REQUIRED' || err?.code === 'ZOOM_CONFIGURATION_ERROR')
+      ) {
+        setNeedsZoomSetup(true);
+        showToast({
+          variant: 'warning',
+          title: 'Zoom Account Connection Required',
+          message:
+            err?.message ||
+            'Please connect or reconnect your individual Zoom account to create this Zoom meeting.',
+        });
+        return;
+      }
       if (
         err?.status === 422 &&
         (err?.code === 'LEADER_GOOGLE_AUTH_REQUIRED' ||
@@ -200,6 +269,18 @@ export function PastorRequestDetail() {
     if (!id) return;
     setIsCreatingMeetLink(true);
     try {
+      if (effectiveProvider === 'zoom') {
+        await createConsultationZoomMeeting(id);
+        setNeedsZoomSetup(false);
+        setIsEditingMeetLink(false);
+        showToast({
+          variant: 'success',
+          title: 'Zoom Meeting Created',
+          message: 'Scheduled under your Zoom account with waiting room and passcode enabled.',
+        });
+        return;
+      }
+
       await createConsultationMeeting(id, {
         allowInteractiveAuth: true,
         loginHint: user?.email,
@@ -212,7 +293,25 @@ export function PastorRequestDetail() {
         message: 'Created on your primary Google Calendar and saved to Firebase.',
       });
     } catch (err: any) {
-      if (err?.status === 422 && err?.code === 'LEADER_GOOGLE_AUTH_REQUIRED') {
+      if (
+        err?.status === 422 &&
+        (err?.code === 'LEADER_ZOOM_AUTH_REQUIRED' || err?.code === 'ZOOM_CONFIGURATION_ERROR')
+      ) {
+        setNeedsZoomSetup(true);
+        showToast({
+          variant: 'warning',
+          title: 'Connect Zoom Account',
+          message:
+            err?.message ||
+            'Please connect or reconnect your Zoom account to create this meeting.',
+          action: {
+            label: 'Connect Zoom',
+            onClick: () => {
+              void handleConnectZoomAccount();
+            },
+          },
+        });
+      } else if (err?.status === 422 && err?.code === 'LEADER_GOOGLE_AUTH_REQUIRED') {
         setNeedsMeetSetup(true);
         showToast({
           variant: 'warning',
@@ -231,7 +330,7 @@ export function PastorRequestDetail() {
         showToast({
           variant: 'error',
           title: 'Meeting Creation Failed',
-          message: err?.message || 'Unable to create the Google Meet room.',
+          message: err?.message || 'Unable to create the consultation meeting.',
         });
       }
     } finally {
@@ -265,6 +364,38 @@ export function PastorRequestDetail() {
       });
     } finally {
       setIsSubmittingFinalize(false);
+    }
+  };
+
+  const handleConnectZoomAccount = async () => {
+    setIsConnectingZoom(true);
+    try {
+      const mode = await connectPastorZoomPopup();
+      const updatedStatus = await getPastorZoomStatus();
+      setZoomStatus(updatedStatus);
+      if (mode === 'popup') {
+        setNeedsZoomSetup(false);
+        if (id && !meetingLink) {
+          if (isConfirmed) {
+            await createConsultationZoomMeeting(id);
+          } else {
+            await confirmConsultationMeeting(id, { meetingProvider: 'zoom' });
+          }
+        }
+        showToast({
+          variant: 'success',
+          title: 'Zoom Account Connected',
+          message: 'Your individual Zoom meeting has been created and saved.',
+        });
+      }
+    } catch (err: any) {
+      showToast({
+        variant: 'error',
+        title: 'Zoom Authorization Failed',
+        message: err?.message || 'Unable to authorize your Zoom account.',
+      });
+    } finally {
+      setIsConnectingZoom(false);
     }
   };
 
@@ -389,8 +520,8 @@ export function PastorRequestDetail() {
       variant: 'success',
       title: 'Link Copied',
       message:
-        consultation?.meetingMethod === 'zoom'
-          ? 'Zoom Breakout Room URL copied to clipboard.'
+        effectiveProvider === 'zoom'
+          ? 'Zoom participant join URL copied to clipboard.'
           : 'Google Meet URL copied to clipboard.',
       duration: 3000,
     });
@@ -427,6 +558,69 @@ export function PastorRequestDetail() {
     consultation.status === 'confirmed' ||
     consultation.status === 'completed';
   const googleCalUrl = generateGoogleCalendarUrl(consultation);
+
+  const renderProviderSelector = () => {
+    if (consultation.meetingMethod === 'in_person' || meetingLink) return null;
+    return (
+      <div className="mb-5">
+        <span className="block text-xs uppercase tracking-wider text-stone-300 font-semibold mb-2">
+          Meeting Provider
+        </span>
+        <div className="inline-grid grid-cols-2 gap-2 p-1 rounded-xl bg-white/10 border border-white/15 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedProvider('google_meet');
+              setNeedsZoomSetup(false);
+            }}
+            className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+              effectiveProvider === 'google_meet'
+                ? 'bg-white text-[#1c202e] shadow-sm'
+                : 'text-stone-200 hover:bg-white/10'
+            }`}
+          >
+            <CalendarIcon size={13} />
+            <span>Google Meet</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedProvider('zoom');
+              setNeedsMeetSetup(false);
+              setIsEditingMeetLink(false);
+            }}
+            className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+              effectiveProvider === 'zoom'
+                ? 'bg-white text-[#1c202e] shadow-sm'
+                : 'text-stone-200 hover:bg-white/10'
+            }`}
+          >
+            <Video size={13} />
+            <span>Zoom</span>
+          </button>
+        </div>
+        {effectiveProvider === 'zoom' && zoomStatus && (
+          <p className="mt-2 text-xs text-stone-300 flex items-center gap-1.5">
+            {zoomStatus.connected ? (
+              <>
+                <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                <span>Zoom connected ({zoomStatus.email || 'your account'})</span>
+              </>
+            ) : (
+              <>
+                <AlertCircle size={13} className="text-amber-300 shrink-0" />
+                <span>
+                  {zoomStatus.expired
+                    ? 'Zoom authorization expired — reconnect required.'
+                    : 'Zoom not connected yet — connect your individual Zoom account to host.'}
+                </span>
+              </>
+            )}
+          </p>
+        )}
+      </div>
+    );
+  };
 
   // 1. Page Header (shared component)
   const pageHeader = (
@@ -475,18 +669,20 @@ export function PastorRequestDetail() {
                   ) : (
                     <>
                       <Video size={14} className="text-stone-300 shrink-0" />
-                      {formatMeetingMethod(consultation.meetingMethod)} Video Call
+                      {formatMeetingMethod(effectiveProvider)} Video Call
                     </>
                   )}
                 </span>
               </div>
             </div>
 
+            {renderProviderSelector()}
+
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
               <button
                 type="button"
                 onClick={() => handleFinalizeMeeting()}
-                disabled={isSubmittingFinalize}
+                disabled={isSubmittingFinalize || isConnectingZoom}
                 className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white text-[#1c202e] hover:bg-white/90 font-sans text-sm font-bold px-6 py-3 rounded-xl transition-all shadow-md active-sink cursor-pointer disabled:opacity-50"
               >
                 {isSubmittingFinalize ? (
@@ -497,7 +693,13 @@ export function PastorRequestDetail() {
                 ) : (
                   <>
                     <CheckCircle2 size={18} className="text-emerald-700" />
-                    <span>Confirm Requested Appointment</span>
+                    <span>
+                      {consultation.meetingMethod === 'in_person'
+                        ? 'Confirm Requested Appointment'
+                        : effectiveProvider === 'zoom'
+                          ? 'Confirm & Create Zoom Meeting'
+                          : 'Confirm Requested Appointment'}
+                    </span>
                   </>
                 )}
               </button>
@@ -512,7 +714,39 @@ export function PastorRequestDetail() {
               </button>
             </div>
 
-            {needsMeetSetup && consultation.meetingMethod !== 'in_person' && consultation.meetingMethod !== 'zoom' && (
+            {needsZoomSetup && consultation.meetingMethod !== 'in_person' && effectiveProvider === 'zoom' && (
+              <div className="mt-5 p-4 rounded-xl bg-white/10 border border-white/20 space-y-3">
+                <p className="font-sans text-xs text-stone-200 leading-relaxed">
+                  Your individual Zoom account must be connected to schedule this Zoom consultation under your host permissions.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleConnectZoomAccount}
+                    disabled={isConnectingZoom || isSubmittingFinalize}
+                    className="min-h-[42px] px-4 py-2 bg-white text-[#1c202e] hover:bg-white/90 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {isConnectingZoom ? <Loader2 size={14} className="animate-spin" /> : <Video size={14} />}
+                    <span>
+                      {isConnectingZoom
+                        ? 'Connecting to Zoom...'
+                        : zoomStatus?.expired
+                          ? 'Reconnect Zoom'
+                          : 'Connect Zoom'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings')}
+                    className="min-h-[42px] px-4 py-2 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer shrink-0"
+                  >
+                    Open Settings
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {needsMeetSetup && consultation.meetingMethod !== 'in_person' && effectiveProvider !== 'zoom' && (
               <div className="mt-5 p-4 rounded-xl bg-white/10 border border-white/20 space-y-3">
                 <p className="font-sans text-xs text-stone-200 leading-relaxed">
                   Your individual Google Calendar account must be connected to create the Google Meet room and invite the member, or you can paste a Google Meet link directly below:
@@ -586,7 +820,7 @@ export function PastorRequestDetail() {
                 ) : (
                   <>
                     <Video size={15} className="text-stone-300" />
-                    <span>{formatMeetingMethod(consultation.meetingMethod)} Consultation</span>
+                    <span>{formatMeetingMethod(effectiveProvider)} Consultation</span>
                   </>
                 )}
               </div>
@@ -602,7 +836,7 @@ export function PastorRequestDetail() {
                 : 'Time pending'}
             </p>
 
-            {/* Google Meet & Calendar Actions */}
+            {/* Meeting Provider & Calendar Actions */}
             <div className="bg-white/5 rounded-xl p-4 sm:p-6 border border-white/10 space-y-4">
               {consultation.meetingMethod === 'in_person' ? (
                 <div className="flex items-center gap-3">
@@ -616,18 +850,20 @@ export function PastorRequestDetail() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {consultation.meetingMethod === 'zoom' && consultation.zoomBreakoutRoom && (
+                  {renderProviderSelector()}
+
+                  {effectiveProvider === 'zoom' && consultation.zoomMeetingId && (
                     <div className="bg-white/10 rounded-lg px-4 py-3 border border-white/15 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div className="min-w-0">
                         <span className="block text-xs uppercase tracking-wider text-stone-300 font-semibold">
-                          Assigned Breakout Room
+                          Scheduled Zoom Meeting
                         </span>
                         <span className="font-sans text-sm font-semibold text-white break-words">
-                          {consultation.zoomBreakoutRoom.roomName}
+                          Hosted by {consultation.zoomHostEmail || consultation.meetingHostEmail || 'Assigned Pastor'}
                         </span>
                       </div>
                       <span className="font-mono text-xs text-stone-200 shrink-0">
-                        Room #{consultation.zoomBreakoutRoom.roomNumber} · ID {consultation.zoomBreakoutRoom.meetingId || '2300538162'}
+                        ID {consultation.zoomMeetingId} · Waiting Room On
                       </span>
                     </div>
                   )}
@@ -635,11 +871,11 @@ export function PastorRequestDetail() {
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span className="block text-xs uppercase tracking-wider text-stone-300 font-semibold">
-                        {consultation.meetingMethod === 'zoom'
-                          ? 'Official Zoom Breakout Room Link'
+                        {effectiveProvider === 'zoom'
+                          ? 'Official Zoom Join Link'
                           : 'Official Google Meet Link'}
                       </span>
-                      {consultation.meetingMethod !== 'zoom' && consultation.status !== 'cancelled' && (
+                      {effectiveProvider !== 'zoom' && consultation.status !== 'cancelled' && (
                         <button
                           type="button"
                           onClick={() => {
@@ -655,18 +891,27 @@ export function PastorRequestDetail() {
                     </div>
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                       <div className="bg-black/30 px-3.5 py-2.5 rounded-lg border border-white/10 text-white font-mono text-xs sm:text-sm select-all flex-grow min-w-0 truncate">
-                        {meetingLink || 'No Google Meet link saved yet — click Create Google Meet Link to generate via Google API'}
+                        {meetingLink ||
+                          (effectiveProvider === 'zoom'
+                            ? 'No Zoom meeting created yet — click Create Zoom Meeting to schedule under your Zoom account'
+                            : 'No Google Meet link saved yet — click Create Google Meet Link to generate via Google API')}
                       </div>
 
-                      {!meetingLink && consultation.meetingMethod !== 'zoom' && consultation.status !== 'cancelled' && (
+                      {!meetingLink && consultation.status !== 'cancelled' && (
                         <button
                           type="button"
                           onClick={handleCreateMeetLink}
-                          disabled={isCreatingMeetLink}
+                          disabled={isCreatingMeetLink || isConnectingZoom}
                           className="min-h-[44px] w-full sm:w-auto px-3.5 py-2 bg-white text-[#1c202e] hover:bg-white/90 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                         >
                           {isCreatingMeetLink ? <Loader2 size={14} className="animate-spin" /> : <Video size={14} />}
-                          <span>{isCreatingMeetLink ? 'Generating...' : 'Create Google Meet Link'}</span>
+                          <span>
+                            {isCreatingMeetLink
+                              ? 'Creating...'
+                              : effectiveProvider === 'zoom'
+                                ? 'Create Zoom Meeting'
+                                : 'Create Google Meet Link'}
+                          </span>
                         </button>
                       )}
 
@@ -682,7 +927,33 @@ export function PastorRequestDetail() {
                       )}
                     </div>
 
-                    {consultation.meetingMethod !== 'zoom' && isEditingMeetLink && consultation.status !== 'cancelled' && (
+                    {effectiveProvider === 'zoom' && needsZoomSetup && !meetingLink && consultation.status !== 'cancelled' && (
+                      <div className="mt-3 p-3.5 rounded-lg bg-white/10 border border-white/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <p className="text-xs text-stone-200">
+                          Connect your individual Zoom account to schedule and host this consultation.
+                        </p>
+                        <div className="flex flex-wrap gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleConnectZoomAccount}
+                            disabled={isConnectingZoom}
+                            className="min-h-[38px] px-3.5 py-1.5 bg-white text-[#1c202e] hover:bg-white/90 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {isConnectingZoom ? <Loader2 size={13} className="animate-spin" /> : <Video size={13} />}
+                            <span>{zoomStatus?.expired ? 'Reconnect Zoom' : 'Connect Zoom'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate('/settings')}
+                            className="min-h-[38px] px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                          >
+                            Settings
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {effectiveProvider !== 'zoom' && isEditingMeetLink && consultation.status !== 'cancelled' && (
                       <div className="mt-3 flex flex-col sm:flex-row gap-2.5">
                         <label htmlFor="consultation-meet-link-input" className="sr-only">
                           Google Meet URL for this consultation
@@ -716,9 +987,10 @@ export function PastorRequestDetail() {
                   <JoinSessionButton
                     consultationId={consultation.id}
                     initialMeetingLink={meetingLink}
+                    meetingProvider={effectiveProvider}
                     buttonText={
-                      consultation.meetingMethod === 'zoom'
-                        ? 'Start & Open Zoom Breakout'
+                      effectiveProvider === 'zoom'
+                        ? 'Start & Host Zoom Meeting'
                         : 'Start & Host Meeting'
                     }
                     loadingText="Connecting..."

@@ -352,7 +352,7 @@ export function Request() {
               <p className="font-sans text-sm text-primary-muted mb-2">Choose the format that feels right for this conversation.</p>
               
               {[
-                { id: 'zoom', title: 'Video Call — Zoom Breakout Room', subtext: 'Join the church Zoom session and enter your assigned private Breakout Room with your leader.' },
+                { id: 'zoom', title: 'Video Call — Zoom', subtext: 'Join a private scheduled Zoom meeting hosted by your pastor or leader.' },
                 { id: 'google_meet', title: 'Video Call — Google Meet', subtext: 'Join directly from your browser, no download required.' },
                 { id: 'in_person', title: 'In-Person', subtext: 'Meet with your pastor or leader on campus.' }
               ].map((m) => (

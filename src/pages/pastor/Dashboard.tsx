@@ -60,7 +60,7 @@ export function PastorDashboard() {
     if (!user || loading) return;
     const pendingMeetIds = consultations
       .filter((c) => {
-        if (c.meetingMethod === 'in_person' || c.meetingMethod === 'zoom') return false;
+        if (c.meetingMethod === 'in_person' || c.meetingMethod === 'zoom' || c.meetingProvider === 'zoom') return false;
         const url = c.meetUrl || c.googleMeetUrl || c.meetingLink || (c as any).meeting?.url;
         return !url;
       })
@@ -183,7 +183,10 @@ export function PastorDashboard() {
                     {c.meetingMethod !== 'in_person' && (c.status === 'scheduled' || c.status === 'confirmed') && (
                       <JoinSessionButton
                         consultationId={c.id}
-                        initialMeetingLink={c.hostMeetingLink || c.googleMeetUrl || c.meetUrl || c.meetingLink || (c as any).meeting?.url}
+                        meetingProvider={
+                          c.meetingProvider === 'zoom' || c.meetingMethod === 'zoom' ? 'zoom' : 'google_meet'
+                        }
+                        initialMeetingLink={c.zoomJoinUrl || c.hostMeetingLink || c.googleMeetUrl || c.meetUrl || c.meetingLink || (c as any).meeting?.url}
                         buttonText="Join"
                         loadingText="Joining..."
                         role="pastor"

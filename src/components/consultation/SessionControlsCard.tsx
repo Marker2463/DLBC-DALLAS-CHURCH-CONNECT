@@ -73,6 +73,7 @@ export function SessionControlsCard({
 
   const googleCalUrl = generateGoogleCalendarUrl(consultation);
   const meetingLink =
+    consultation.zoomJoinUrl ||
     consultation.hostMeetingLink ||
     consultation.googleMeetUrl ||
     consultation.meetUrl ||
@@ -127,6 +128,11 @@ export function SessionControlsCard({
           <JoinSessionButton
             consultationId={consultation.id}
             initialMeetingLink={meetingLink}
+            meetingProvider={
+              consultation.meetingProvider === 'zoom' || consultation.meetingMethod === 'zoom'
+                ? 'zoom'
+                : 'google_meet'
+            }
             buttonText={role === 'member' ? 'Join Pastoral Session' : 'Start & Host Meeting'}
             loadingText="Connecting..."
             role={role}

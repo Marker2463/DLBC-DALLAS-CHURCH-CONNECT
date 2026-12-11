@@ -51,7 +51,15 @@
         { "name": "meetingCoHostAssigned", "type": "boolean" },
         { "name": "meetingSpaceAccessType", "type": "string" },
         { "name": "meetingLinkStatus", "type": "string" },
+        { "name": "meetingStatus", "type": "string" },
+        { "name": "meetingProvider", "type": "string" },
+        { "name": "meetingMethod", "type": "string" },
         { "name": "meetingCreatedAt", "type": "string" },
+        { "name": "zoomMeetingId", "type": "string" },
+        { "name": "zoomJoinUrl", "type": "string" },
+        { "name": "zoomHostEmail", "type": "string" },
+        { "name": "zoomCreatedAt", "type": "string" },
+        { "name": "zoomUpdatedAt", "type": "string" },
         { "name": "meeting", "type": "map" },
         { "name": "_meetingLease", "type": "map" },
         { "name": "journeyTimeline", "type": "array" }
@@ -141,6 +149,54 @@
       "fields": [
         { "name": "uid", "type": "string" },
         { "name": "createdAt", "type": "string" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "false" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "leaderZoomAuth",
+      "fields": [
+        { "name": "leaderUid", "type": "string" },
+        { "name": "email", "type": "string" },
+        { "name": "zoomUserId", "type": "string" },
+        { "name": "encryptedRefreshToken", "type": "string" },
+        { "name": "encryptedAccessToken", "type": "string" },
+        { "name": "accessTokenExpiresAt", "type": "number" },
+        { "name": "scope", "type": "string" },
+        { "name": "connectedAt", "type": "string" },
+        { "name": "updatedAt", "type": "string" },
+        { "name": "invalidGrant", "type": "boolean" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "false" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "zoomOAuthStates",
+      "fields": [
+        { "name": "uid", "type": "string" },
+        { "name": "createdAt", "type": "string" },
+        { "name": "expiresAt", "type": "number" },
+        { "name": "nonceHash", "type": "string" },
+        { "name": "used", "type": "boolean" }
+      ],
+      "rules": [
+        { "allow": "read", "condition": "false" },
+        { "allow": "write", "condition": "false" }
+      ]
+    },
+    {
+      "name": "_privateZoomMeetings",
+      "fields": [
+        { "name": "consultationId", "type": "string" },
+        { "name": "leaderUid", "type": "string" },
+        { "name": "zoomMeetingId", "type": "string" },
+        { "name": "encryptedStartUrl", "type": "string" },
+        { "name": "encryptedPasscode", "type": "string" },
+        { "name": "updatedAt", "type": "string" }
       ],
       "rules": [
         { "allow": "read", "condition": "false" },

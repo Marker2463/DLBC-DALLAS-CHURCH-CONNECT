@@ -19,6 +19,10 @@ import {
   MeetConfigurationError,
   MeetSpaceRestrictionError,
 } from '../src/server/meet';
+import {
+  LeaderZoomAuthRequiredError,
+  ZoomConfigurationError,
+} from '../src/server/zoom';
 
 const router = Router();
 
@@ -660,6 +664,18 @@ router.post(
             ? req.headers['x-google-access-token'].trim()
             : null;
 
+      const rawProvider = typeof req.body?.provider === 'string'
+        ? req.body.provider.trim().toLowerCase()
+        : typeof req.body?.meetingProvider === 'string'
+          ? req.body.meetingProvider.trim().toLowerCase()
+          : '';
+      const explicitProvider =
+        rawProvider === 'zoom'
+          ? 'zoom'
+          : rawProvider === 'google_meet'
+            ? 'google_meet'
+            : undefined;
+
       const result = await createConsultationMeetingAsLeader({
         consultationId,
         callerUid: uid,
@@ -667,11 +683,14 @@ router.post(
         callerEmailVerified: req.firebaseEmailVerified === true,
         callerName: req.firebaseName,
         googleAccessToken,
+        provider: explicitProvider,
       });
 
       return res.json({
+        meetingProvider: result.meetingProvider,
         meetUrl: result.meetUrl,
-        googleMeetUrl: result.meetUrl,
+        zoomJoinUrl: result.zoomJoinUrl,
+        googleMeetUrl: result.meetingProvider === 'google_meet' ? result.meetUrl : undefined,
         hostMeetingLink: result.hostMeetingLink,
         eventId: result.eventId,
         meetingHostEmail: result.meetingHostEmail,
@@ -690,6 +709,14 @@ router.post(
 
       if (error instanceof LeaderGoogleAuthRequiredError) {
         console.info('[Consultation meeting endpoint] Pastor Google auth required:', error.message);
+        return res.status(error.statusCode).json({
+          code: error.code,
+          message: error.message,
+        });
+      }
+
+      if (error instanceof LeaderZoomAuthRequiredError || error instanceof ZoomConfigurationError) {
+        console.info('[Consultation meeting endpoint] Pastor Zoom auth/config notice:', error.message);
         return res.status(error.statusCode).json({
           code: error.code,
           message: error.message,

@@ -157,14 +157,19 @@ export function PastorSanctuary() {
                         <span className="font-medium text-primary">
                           {session.selectedTime ? `${formatDateTime(session.selectedTime, 'date')} • ${formatDateTime(session.selectedTime, 'time')}` : 'Pending Date'}
                         </span>
-                        <FormatChip method={session.meetingMethod} />
+                        <FormatChip method={session.meetingProvider || session.meetingMethod} />
                       </div>
 
                       <div className="flex items-center gap-2 pt-1">
                         {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                           <JoinSessionButton
                             consultationId={session.id}
-                            initialMeetingLink={session.hostMeetingLink || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
+                            meetingProvider={
+                              session.meetingProvider === 'zoom' || session.meetingMethod === 'zoom'
+                                ? 'zoom'
+                                : 'google_meet'
+                            }
+                            initialMeetingLink={session.zoomJoinUrl || session.hostMeetingLink || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                             buttonText="Join"
                             loadingText="Joining..."
                             role="pastor"
@@ -254,7 +259,7 @@ export function PastorSanctuary() {
                           </td>
 
                           <td className="px-6 py-4 whitespace-nowrap text-xs font-medium">
-                            <FormatChip method={session.meetingMethod} />
+                            <FormatChip method={session.meetingProvider || session.meetingMethod} />
                           </td>
 
                           <td className="px-6 py-4 whitespace-nowrap">
@@ -266,7 +271,12 @@ export function PastorSanctuary() {
                               {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                                 <JoinSessionButton
                                   consultationId={session.id}
-                                  initialMeetingLink={session.hostMeetingLink || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
+                                  meetingProvider={
+                                    session.meetingProvider === 'zoom' || session.meetingMethod === 'zoom'
+                                      ? 'zoom'
+                                      : 'google_meet'
+                                  }
+                                  initialMeetingLink={session.zoomJoinUrl || session.hostMeetingLink || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                                   buttonText="Join"
                                   loadingText="Joining..."
                                   role="pastor"

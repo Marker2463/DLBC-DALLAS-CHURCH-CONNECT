@@ -74,7 +74,7 @@ export function UpcomingConsultationBanner({
               </span>
               
               <span className="text-white/60 font-sans text-xs">
-                {formatMeetingMethod(activeSession.meetingMethod)}
+                {formatMeetingMethod(activeSession.meetingProvider || activeSession.meetingMethod)}
               </span>
             </div>
 
@@ -101,10 +101,15 @@ export function UpcomingConsultationBanner({
           {activeSession.meetingMethod !== 'in_person' && (
             <JoinSessionButton
               consultationId={activeSession.id}
+              meetingProvider={
+                activeSession.meetingProvider === 'zoom' || activeSession.meetingMethod === 'zoom'
+                  ? 'zoom'
+                  : 'google_meet'
+              }
               initialMeetingLink={
                 (role === 'member'
-                  ? activeSession.googleMeetUrl || activeSession.meetUrl || activeSession.meetingLink
-                  : activeSession.hostMeetingLink || activeSession.googleMeetUrl || activeSession.meetUrl || activeSession.meetingLink) ||
+                  ? activeSession.zoomJoinUrl || activeSession.googleMeetUrl || activeSession.meetUrl || activeSession.meetingLink
+                  : activeSession.zoomJoinUrl || activeSession.hostMeetingLink || activeSession.googleMeetUrl || activeSession.meetUrl || activeSession.meetingLink) ||
                 (activeSession as any).meeting?.url
               }
               buttonText={role === 'member' ? "Join Pastoral Session" : "Start & Host Meeting"}

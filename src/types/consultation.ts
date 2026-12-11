@@ -98,16 +98,23 @@ export interface Consultation {
   scheduledStart?: string | null; // ISO string
   scheduledEnd?: string | null; // ISO string
   meetingMethod?: 'zoom' | 'google_meet' | 'in_person';
+  meetingProvider?: 'google_meet' | 'zoom' | null;
   meetingLocation?: string | null;
   meetingLinkStatus?: 'pending' | 'active' | 'expired';
+  meetingStatus?: 'active' | 'inactive' | null;
   meetingLink?: string | null; // Real generated Meet or Zoom link
-  hostMeetingLink?: string | null; // Meeting link with host privileges for pastor/leader
+  hostMeetingLink?: string | null; // Meeting link with host privileges for pastor/leader (Google Meet only; Zoom start_url stays server-side)
   status: ConsultationStatus;
   isLocked: boolean;
   googleMeetUrl?: string | null;
   googleEventId?: string | null;
-  meetUrl?: string | null; // Central shared Google Meet or Zoom URL
+  meetUrl?: string | null; // Saved Google Meet or Zoom Join URL
   calendarEventId?: string | null; // Shared Google Calendar Event ID or Zoom Meeting ID
+  zoomMeetingId?: string | null;
+  zoomJoinUrl?: string | null;
+  zoomHostEmail?: string | null;
+  zoomCreatedAt?: string | null;
+  zoomUpdatedAt?: string | null;
   meetingHostId?: string | null; // The actual host account that created the event
   meetingHostEmail?: string | null;
   meetingCreatedAt?: string | null;
@@ -123,6 +130,7 @@ export interface Consultation {
     url?: string;
     hostUrl?: string;
     externalId?: string;
+    zoomMeetingId?: string;
     breakoutRoomId?: string;
     breakoutRoomName?: string;
     breakoutRoomNumber?: number;

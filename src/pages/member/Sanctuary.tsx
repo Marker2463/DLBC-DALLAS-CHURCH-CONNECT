@@ -149,14 +149,19 @@ export function MemberSanctuary() {
                         <span className="font-medium text-primary">
                           {session.selectedTime ? `${formatDateTime(session.selectedTime, 'date')} • ${formatDateTime(session.selectedTime, 'time')}` : 'Date Pending'}
                         </span>
-                        <FormatChip method={session.meetingMethod} />
+                        <FormatChip method={session.meetingProvider || session.meetingMethod} />
                       </div>
 
                       <div className="flex items-center gap-2 pt-1">
                         {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                           <JoinSessionButton
                             consultationId={session.id}
-                            initialMeetingLink={session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
+                            meetingProvider={
+                              session.meetingProvider === 'zoom' || session.meetingMethod === 'zoom'
+                                ? 'zoom'
+                                : 'google_meet'
+                            }
+                            initialMeetingLink={session.zoomJoinUrl || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                             buttonText="Join"
                             loadingText="Joining..."
                             role="member"
@@ -239,7 +244,7 @@ export function MemberSanctuary() {
                           </td>
 
                           <td className="px-6 py-4 whitespace-nowrap text-xs font-medium">
-                            <FormatChip method={session.meetingMethod} />
+                            <FormatChip method={session.meetingProvider || session.meetingMethod} />
                           </td>
 
                           <td className="px-6 py-4 whitespace-nowrap">
@@ -251,7 +256,12 @@ export function MemberSanctuary() {
                               {!isInPerson && (session.status === 'scheduled' || session.status === 'confirmed') && (
                                 <JoinSessionButton
                                   consultationId={session.id}
-                                  initialMeetingLink={session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
+                                  meetingProvider={
+                                    session.meetingProvider === 'zoom' || session.meetingMethod === 'zoom'
+                                      ? 'zoom'
+                                      : 'google_meet'
+                                  }
+                                  initialMeetingLink={session.zoomJoinUrl || session.googleMeetUrl || session.meetUrl || session.meetingLink || (session as any).meeting?.url}
                                   buttonText="Join"
                                   loadingText="Joining..."
                                   role="member"

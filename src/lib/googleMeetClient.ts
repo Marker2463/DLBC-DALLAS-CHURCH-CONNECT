@@ -32,6 +32,8 @@ export interface ConsultationMeetingResponse {
   meetingHostEmail: string;
   reused: boolean;
   role?: 'host' | 'participant';
+  meetingProvider?: 'google_meet' | 'zoom';
+  zoomJoinUrl?: string;
 }
 
 /* -------------------------------------------------------
@@ -313,11 +315,17 @@ export async function createConsultationMeeting(
  */
 export async function confirmConsultationMeeting(
   consultationId: string,
-  options?: { allowInteractiveAuth?: boolean; loginHint?: string }
+  options?: {
+    allowInteractiveAuth?: boolean;
+    loginHint?: string;
+    meetingProvider?: 'google_meet' | 'zoom';
+  }
 ): Promise<any> {
   if (!consultationId?.trim()) {
     throw new Error('Consultation ID is required.');
   }
+
+  const chosenProvider = options?.meetingProvider;
 
   const sendConfirm = async (googleAccessToken?: string | null) => {
     const headers = await getFirebaseHeaders();
@@ -326,16 +334,20 @@ export async function confirmConsultationMeeting(
       headers,
       body: JSON.stringify({
         consultationId: consultationId.trim(),
-        ...(googleAccessToken ? { googleAccessToken } : {}),
+        ...(chosenProvider ? { meetingProvider: chosenProvider } : {}),
+        ...(googleAccessToken && chosenProvider !== 'zoom' ? { googleAccessToken } : {}),
       }),
     });
     const data = await res.json().catch(() => ({}));
     return { res, data };
   };
 
-  let { res, data } = await sendConfirm(getCachedGoogleCalendarToken());
+  let { res, data } = await sendConfirm(
+    chosenProvider === 'zoom' ? null : getCachedGoogleCalendarToken()
+  );
 
   const needsGoogleAuth =
+    chosenProvider !== 'zoom' &&
     !res.ok &&
     res.status === 422 &&
     (data?.code === 'LEADER_GOOGLE_AUTH_REQUIRED' ||
@@ -352,6 +364,7 @@ export async function confirmConsultationMeeting(
     const err: any = new Error(data?.error || data?.message || 'Failed to confirm consultation.');
     err.status = res.status;
     err.code = data?.code;
+    err.provider = chosenProvider;
     throw err;
   }
 
@@ -388,16 +401,19 @@ export async function joinConsultationMeeting(
     err.status = response.status;
     err.code = data.code;
     err.canCreateMeeting = Boolean(data.canCreateMeeting);
+    err.meetingProvider = data.meetingProvider;
     throw err;
   }
 
   const meeting: ConsultationMeetingResponse = {
     meetUrl: String(data.meetUrl).trim(),
-    hostMeetingLink: data.hostMeetingLink || String(data.meetUrl).trim(),
+    hostMeetingLink: data.hostMeetingLink ? String(data.hostMeetingLink).trim() : undefined,
     eventId: String(data.eventId || ''),
     meetingHostEmail: String(data.meetingHostEmail || ''),
     reused: Boolean(data.reused),
     role: data.role === 'host' ? 'host' : 'participant',
+    meetingProvider: data.meetingProvider === 'zoom' ? 'zoom' : 'google_meet',
+    zoomJoinUrl: data.zoomJoinUrl ? String(data.zoomJoinUrl).trim() : undefined,
   };
 
   if (options?.navigate) {

@@ -224,39 +224,6 @@ export function MemberRequestDetail() {
     setIsSubmitting(true);
     
     try {
-      if (consultation.meetingMethod === 'zoom') {
-        const token = firebaseUser ? await firebaseUser.getIdToken() : null;
-        const zoomRes = await fetch('/api/zoom/breakout-rooms', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ consultationId: id }),
-        });
-
-        const zoomData = await zoomRes.json().catch(() => ({}));
-        if (!zoomRes.ok || !zoomData?.meetingUrl) {
-          throw new Error(zoomData?.error || 'Unable to assign your Zoom Breakout Room.');
-        }
-
-        const timeline = [...(consultation.journeyTimeline || [])];
-        timeline.push({
-          status: 'Meeting Scheduled',
-          timestamp: new Date().toISOString(),
-          description: `Zoom Breakout Room (${zoomData?.breakoutRoom?.roomName || 'Assigned Room'}) provisioned.`
-        });
-
-        await updateDoc(doc(db, 'consultations', id), {
-          status: 'scheduled',
-          isLocked: true,
-          journeyTimeline: timeline
-        });
-
-        navigate('/member/sanctuary');
-        return;
-      }
-
       const timeline = [...(consultation.journeyTimeline || [])];
       timeline.push({
         status: 'Meeting Scheduled',
@@ -305,7 +272,17 @@ export function MemberRequestDetail() {
   }
 
   const isLocked = consultation.isLocked || consultation.status !== 'draft';
-  const meetingLink = consultation.meetUrl || consultation.googleMeetUrl || consultation.meetingLink || (consultation as any)?.meeting?.url || null;
+  const meetingProvider: 'google_meet' | 'zoom' =
+    consultation.meetingProvider === 'zoom' || consultation.meetingMethod === 'zoom'
+      ? 'zoom'
+      : 'google_meet';
+  const meetingLink =
+    consultation.zoomJoinUrl ||
+    consultation.meetUrl ||
+    consultation.googleMeetUrl ||
+    consultation.meetingLink ||
+    (consultation as any)?.meeting?.url ||
+    null;
 
   const renderTimelineNode = (title: string, currentStatus: string, desc: string, isPast: boolean, isActive: boolean) => (
     <div className="relative pl-6">
@@ -404,18 +381,18 @@ export function MemberRequestDetail() {
                   Scheduled for {consultation.scheduledStart || consultation.selectedTime ? formatDateTime(consultation.scheduledStart || consultation.selectedTime, 'long') : 'Pending Confirmation'}
                 </p>
 
-                {consultation.meetingMethod === 'zoom' && consultation.zoomBreakoutRoom && (
+                {meetingProvider === 'zoom' && consultation.zoomMeetingId && (
                   <div className="mb-5 bg-white/10 rounded-lg px-4 py-3 border border-white/15 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <div className="min-w-0">
                       <span className="block font-sans text-xs uppercase tracking-wider text-white/75 font-semibold">
-                        Assigned Zoom Breakout Room
+                        Scheduled Zoom Session
                       </span>
                       <span className="font-sans text-sm font-semibold text-white break-words">
-                        {consultation.zoomBreakoutRoom.roomName}
+                        Waiting room &amp; passcode protected
                       </span>
                     </div>
                     <span className="font-mono text-xs text-white/85 shrink-0">
-                      Meeting ID: {consultation.zoomBreakoutRoom.meetingId || '2300538162'}
+                      Meeting ID: {consultation.zoomMeetingId}
                     </span>
                   </div>
                 )}
@@ -430,7 +407,8 @@ export function MemberRequestDetail() {
                     <JoinSessionButton
                       consultationId={consultation.id}
                       initialMeetingLink={meetingLink}
-                      buttonText={consultation.meetingMethod === 'zoom' ? 'Join Zoom Breakout Room' : 'Enter Session Room'}
+                      meetingProvider={meetingProvider}
+                      buttonText={meetingProvider === 'zoom' ? 'Join Zoom Meeting' : 'Enter Session Room'}
                       loadingText="Connecting..."
                       icon={<Video size={16} />}
                       className="min-h-[44px] w-full sm:w-auto bg-white text-[#1c202e] hover:bg-white/90 px-6 py-3 rounded-lg font-sans text-sm font-bold transition-colors flex items-center justify-center gap-2 active-sink whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -463,7 +441,8 @@ export function MemberRequestDetail() {
                     <JoinSessionButton
                       consultationId={consultation.id}
                       initialMeetingLink={meetingLink}
-                      buttonText={consultation.meetingMethod === 'zoom' ? 'Join Zoom Breakout Room' : 'Enter Session Room'}
+                      meetingProvider={meetingProvider}
+                      buttonText={meetingProvider === 'zoom' ? 'Join Zoom Meeting' : 'Enter Session Room'}
                       loadingText="Connecting..."
                       icon={<Video size={16} />}
                       className="w-full bg-[#1c202e] text-white hover:bg-[#1c202e]/90 py-3 rounded-md font-sans text-sm font-medium transition-colors flex items-center justify-center gap-2 active-sink cursor-pointer disabled:opacity-50"

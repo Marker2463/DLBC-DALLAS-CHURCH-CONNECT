@@ -6,8 +6,8 @@ import { getCalendarClient, OAuth2Client } from "./src/server/googleLoader";
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
-import { createZoomMeeting, updateZoomMeeting, deleteZoomMeeting } from "./src/lib/zoom";
 import googleMeetRoutes from "./server/googleMeetRoutes";
+import zoomOAuthRoutes from "./server/zoomOAuthRoutes";
 import {
   buildCanonicalMeetingUpdatePayload,
   ConsultationAuthError,
@@ -23,6 +23,13 @@ import {
   MeetSpaceRestrictionError,
   normalizeGoogleMeetUrl,
 } from "./src/server/meet";
+import {
+  createConsultationZoomMeetingAsLeader,
+  deletePastorZoomMeeting,
+  LeaderZoomAuthRequiredError,
+  updatePastorZoomMeeting,
+  ZoomConfigurationError,
+} from "./src/server/zoom";
 import { isSyntheticMeetUrl } from "./src/lib/meetUrlUtils";
 import {
   buildSlotDocId,
@@ -271,8 +278,9 @@ async function startServer() {
   app.use(express.json());
   app.use("/api", apiGeneralRateLimit);
 
-  // Mount Canonical Google Meet & Pastor OAuth Routes
+  // Mount Canonical Google Meet & Individual Zoom Pastor OAuth Routes
   app.use("/api", googleMeetRoutes);
+  app.use("/api", zoomOAuthRoutes);
 
   // Health check endpoint
   app.get("/api/health", consultationReadRateLimit, (req, res) => {
@@ -541,6 +549,7 @@ async function startServer() {
         isLocked: false,
         shortCode,
         meetingMethod: chosenMethod,
+        meetingProvider: chosenMethod === 'in_person' ? null : (chosenMethod === 'zoom' ? 'zoom' : 'google_meet'),
         meetingLocation: chosenMethod === 'in_person' ? (meetingLocation || 'DLBC Dallas Church Sanctuary / Pastoral Suite') : null,
         meetingLink: null,
         hostMeetingLink: null,
@@ -558,7 +567,9 @@ async function startServer() {
             timestamp: nowIso,
             description: chosenMethod === 'in_person'
               ? `In-person consultation confirmed at ${meetingLocation || 'DLBC Dallas Sanctuary'}.`
-              : `Consultation confirmed. Video meeting will be hosted through the assigned pastor's Google account.`
+              : chosenMethod === 'zoom'
+                ? `Consultation confirmed. Zoom meeting will be hosted through the assigned pastor's connected Zoom account.`
+                : `Consultation confirmed. Video meeting will be hosted through the assigned pastor's Google account.`
           }
         ],
         createdAt: nowIso,
@@ -625,22 +636,58 @@ async function startServer() {
         }
       });
 
-      // Auto-generate video meeting after atomic slot lock succeeds using the assigned pastor's own Google OAuth credentials
+      // Auto-generate video meeting after atomic slot lock succeeds using ONLY the assigned pastor's own OAuth credentials
       let meetUrl: string | null = null;
       let hostUrl: string | null = null;
       let eventId: string | null = null;
       let hostedEmail: string | null = consultationData.meetingHostEmail || resolvedPastorEmail || null;
       let cohostAssigned = false;
 
-      if (chosenMethod === 'zoom') {
-        const zoomRes = await createZoomMeeting({
-          topic: `${category || 'Pastoral Guidance'} - ${cleanMemberName}`,
-          startTimeIso: finalStartTime,
-          durationMinutes: 45,
-        });
-        meetUrl = zoomRes.joinUrl;
-        hostUrl = zoomRes.startUrl;
-        eventId = zoomRes.meetingId;
+      if (chosenMethod === 'zoom' && effectivePastorId) {
+        try {
+          const zoomRes = await createConsultationZoomMeetingAsLeader({
+            consultationId,
+            callerUid: effectivePastorId,
+            callerEmail: resolvedPastorEmail,
+            callerEmailVerified: true,
+          });
+          meetUrl = zoomRes.joinUrl;
+          eventId = zoomRes.zoomMeetingId;
+          hostedEmail = zoomRes.hostEmail || hostedEmail;
+          Object.assign(consultationData, {
+            meetingProvider: 'zoom',
+            zoomMeetingId: zoomRes.zoomMeetingId,
+            zoomJoinUrl: zoomRes.joinUrl,
+            zoomHostEmail: zoomRes.hostEmail,
+            zoomCreatedAt: zoomRes.createdAt,
+            zoomUpdatedAt: zoomRes.updatedAt,
+            meetingStatus: 'active',
+            meetUrl: zoomRes.joinUrl,
+            meetingLink: zoomRes.joinUrl,
+            hostMeetingLink: null,
+            calendarEventId: zoomRes.zoomMeetingId,
+            eventId: zoomRes.zoomMeetingId,
+            meetingHostId: effectivePastorId,
+            meetingHostEmail: hostedEmail,
+            meetingLinkStatus: 'active',
+            meeting: {
+              provider: 'zoom',
+              url: zoomRes.joinUrl,
+              externalId: zoomRes.zoomMeetingId,
+              organizerEmail: hostedEmail,
+              organizerType: 'leader_oauth',
+              accessType: 'RESTRICTED',
+              createdAt: zoomRes.createdAt,
+              createdBy: effectivePastorId,
+              status: 'active',
+            },
+          });
+        } catch (zoomPrepErr: any) {
+          console.info(
+            '[/api/consultations/create] Deferred Zoom meeting creation until pastor connects Zoom account:',
+            zoomPrepErr?.message || zoomPrepErr
+          );
+        }
       } else if (chosenMethod === 'google_meet' && effectivePastorId) {
         try {
           const hosted = await createHostedMeeting({
@@ -667,12 +714,12 @@ async function startServer() {
         }
       }
 
-      if (meetUrl) {
+      if (chosenMethod === 'google_meet' && meetUrl) {
         const canonicalUpdate = buildCanonicalMeetingUpdatePayload({
           meetUrl,
           hostMeetingLink: hostUrl || meetUrl,
           eventId,
-          provider: chosenMethod === 'zoom' ? 'zoom' : 'google_meet',
+          provider: 'google_meet',
           meetingHostId: effectivePastorId,
           meetingHostEmail: hostedEmail,
           organizerType: 'leader_oauth',
@@ -939,7 +986,14 @@ async function startServer() {
 
   app.post("/api/consultations/confirm", consultationMutationRateLimit, async (req, res) => {
     try {
-      const { consultationId, selectedTime, meetingMethod, googleAccessToken: bodyGoogleAccessToken } = req.body;
+      const {
+        consultationId,
+        selectedTime,
+        meetingMethod,
+        meetingProvider,
+        provider: bodyProvider,
+        googleAccessToken: bodyGoogleAccessToken,
+      } = req.body;
       const googleAccessToken =
         typeof bodyGoogleAccessToken === 'string' && bodyGoogleAccessToken.trim()
           ? bodyGoogleAccessToken.trim()
@@ -1039,7 +1093,8 @@ async function startServer() {
       const endIso = endDate.toISOString();
       const nowIso = new Date().toISOString();
 
-      const resolvedMethod = (meetingMethod || data.meetingMethod || 'google_meet') as 'google_meet' | 'zoom' | 'in_person';
+      const rawMethod = meetingProvider || bodyProvider || meetingMethod || data.meetingProvider || data.meetingMethod || 'google_meet';
+      const resolvedMethod = (rawMethod === 'zoom' ? 'zoom' : rawMethod === 'in_person' ? 'in_person' : 'google_meet') as 'google_meet' | 'zoom' | 'in_person';
       const resolvedLeaderUid = data.leaderId || data.pastorId || data.assignedPastorId || callerUid;
       const resolvedLeaderName = data.leaderName || data.pastorName || callerName || 'Pastoral Leader';
       const resolvedLeaderEmail = data.leaderEmail || data.pastorEmail || verifiedCallerEmail || null;
@@ -1065,20 +1120,66 @@ async function startServer() {
       const { attendeeUrl: storedExistingMeet, hostUrl: storedExistingHost } =
         extractStoredConsultationUrls(data, consultationId);
 
-      if (resolvedMethod !== 'in_person') {
-        if (storedExistingMeet) {
+      const existingTimeline = Array.isArray(data.journeyTimeline) ? data.journeyTimeline : [];
+      const alreadyHasConfirmedStep = existingTimeline.some(
+        (step: any) => step?.status === 'Pastor Confirmed'
+      );
+      const updatedTimeline = alreadyHasConfirmedStep
+        ? existingTimeline
+        : [
+            ...existingTimeline,
+            {
+              status: 'Pastor Confirmed',
+              timestamp: nowIso,
+              description:
+                resolvedMethod === 'in_person'
+                  ? `In-person pastoral consultation confirmed at ${data.meetingLocation || 'Church Sanctuary'}.`
+                  : resolvedMethod === 'zoom'
+                    ? 'Consultation confirmed by the pastor/leader and Zoom session created.'
+                    : 'Consultation confirmed by the pastor/leader and video session link generated.',
+            },
+          ];
+
+      const baseUpdatePayload: Record<string, any> = {
+        status: 'scheduled',
+        isLocked: true,
+        meetingMethod: resolvedMethod,
+        meetingProvider: resolvedMethod === 'in_person' ? null : resolvedMethod,
+        scheduledStart: startIso,
+        scheduledEnd: endIso,
+        selectedTime: resolvedTime,
+        leaderId: data.leaderId || resolvedLeaderUid,
+        pastorId: data.pastorId || resolvedLeaderUid,
+        leaderName: data.leaderName || resolvedLeaderName,
+        leaderEmail: resolvedLeaderEmail,
+        confirmedAt: data.confirmedAt || nowIso,
+        confirmedBy: callerUid,
+        journeyTimeline: updatedTimeline,
+        updatedAt: nowIso,
+      };
+
+      if (resolvedMethod === 'in_person') {
+        baseUpdatePayload.meetingLocation = data.meetingLocation || 'Church Sanctuary';
+        await docRef.update(baseUpdatePayload);
+      } else if (resolvedMethod === 'zoom') {
+        // Persist schedule/provider choice first so Zoom creation uses exact confirmed start time
+        await docRef.update(baseUpdatePayload);
+        const zoomRes = await createConsultationZoomMeetingAsLeader({
+          consultationId,
+          callerUid,
+          callerEmail,
+          callerEmailVerified,
+          callerIsAdmin: isAdminUser,
+        });
+        meetUrl = zoomRes.joinUrl;
+        hostUrl = zoomRes.startUrl;
+        eventId = zoomRes.zoomMeetingId;
+        hostEmail = zoomRes.hostEmail || hostEmail;
+      } else {
+        if (storedExistingMeet && isValidSessionMeetingUrl(storedExistingMeet, consultationId, 'google_meet')) {
           meetUrl = storedExistingMeet;
           hostUrl = storedExistingHost || storedExistingMeet;
           cohostAssigned = Boolean(data.meetingCoHostAssigned);
-        } else if (resolvedMethod === 'zoom') {
-          const zoomRes = await createZoomMeeting({
-            topic: `${data.category || 'Pastoral Guidance'} - ${data.memberName || 'Member'}`,
-            startTimeIso: startIso,
-            durationMinutes,
-          });
-          meetUrl = zoomRes.joinUrl;
-          hostUrl = zoomRes.startUrl;
-          eventId = zoomRes.meetingId;
         } else {
           const hosted = await createHostedMeeting({
             consultationId,
@@ -1098,73 +1199,38 @@ async function startServer() {
           hostEmail = hosted.hostEmail;
           cohostAssigned = hosted.cohostAssigned;
         }
+
+        if (meetUrl) {
+          Object.assign(
+            baseUpdatePayload,
+            buildCanonicalMeetingUpdatePayload({
+              meetUrl,
+              hostMeetingLink: hostUrl || meetUrl,
+              eventId: eventId || `firebase-confirm-${consultationId}`,
+              provider: 'google_meet',
+              meetingHostId: resolvedLeaderUid,
+              meetingHostEmail: hostEmail,
+              organizerType,
+              cohostAssigned,
+              accessType: 'RESTRICTED',
+              createdBy: callerUid,
+              existingCreatedAt: data.meetingCreatedAt || data.meeting?.createdAt || null,
+              nowIso,
+            })
+          );
+        }
+        await docRef.update(baseUpdatePayload);
       }
-
-      const existingTimeline = Array.isArray(data.journeyTimeline) ? data.journeyTimeline : [];
-      const alreadyHasConfirmedStep = existingTimeline.some(
-        (step: any) => step?.status === 'Pastor Confirmed'
-      );
-      const updatedTimeline = alreadyHasConfirmedStep
-        ? existingTimeline
-        : [
-            ...existingTimeline,
-            {
-              status: 'Pastor Confirmed',
-              timestamp: nowIso,
-              description:
-                resolvedMethod === 'in_person'
-                  ? `In-person pastoral consultation confirmed at ${data.meetingLocation || 'Church Sanctuary'}.`
-                  : 'Consultation confirmed by the pastor/leader and video session link generated.',
-            },
-          ];
-
-      const updatePayload: Record<string, any> = {
-        status: 'scheduled',
-        isLocked: true,
-        meetingMethod: resolvedMethod,
-        scheduledStart: startIso,
-        scheduledEnd: endIso,
-        selectedTime: resolvedTime,
-        leaderId: data.leaderId || resolvedLeaderUid,
-        pastorId: data.pastorId || resolvedLeaderUid,
-        leaderName: data.leaderName || resolvedLeaderName,
-        leaderEmail: resolvedLeaderEmail,
-        confirmedAt: data.confirmedAt || nowIso,
-        confirmedBy: callerUid,
-        journeyTimeline: updatedTimeline,
-        updatedAt: nowIso,
-      };
-
-      if (resolvedMethod === 'in_person') {
-        updatePayload.meetingLocation = data.meetingLocation || 'Church Sanctuary';
-      } else if (meetUrl) {
-        Object.assign(
-          updatePayload,
-          buildCanonicalMeetingUpdatePayload({
-            meetUrl,
-            hostMeetingLink: hostUrl || meetUrl,
-            eventId: eventId || `firebase-confirm-${consultationId}`,
-            provider: resolvedMethod,
-            meetingHostId: resolvedLeaderUid,
-            meetingHostEmail: hostEmail,
-            organizerType,
-            cohostAssigned,
-            accessType: 'RESTRICTED',
-            createdBy: callerUid,
-            existingCreatedAt: data.meetingCreatedAt || data.meeting?.createdAt || null,
-            nowIso,
-          })
-        );
-      }
-
-      await docRef.update(updatePayload);
 
       return res.json({
         success: true,
         consultationId,
+        meetingProvider: resolvedMethod === 'in_person' ? null : resolvedMethod,
         meetUrl,
-        googleMeetUrl: meetUrl,
+        zoomJoinUrl: resolvedMethod === 'zoom' ? meetUrl : undefined,
+        googleMeetUrl: resolvedMethod === 'google_meet' ? meetUrl : undefined,
         hostMeetingLink: hostUrl || meetUrl,
+        startUrl: resolvedMethod === 'zoom' ? hostUrl : undefined,
         meetingLink: meetUrl,
         eventId,
         meetingHostEmail: hostEmail,
@@ -1175,6 +1241,14 @@ async function startServer() {
     } catch (error: any) {
       if (error instanceof LeaderGoogleAuthRequiredError) {
         console.info('[/api/consultations/confirm] Pastor Google auth required:', error.message);
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      if (error instanceof LeaderZoomAuthRequiredError || error instanceof ZoomConfigurationError) {
+        console.info('[/api/consultations/confirm] Pastor Zoom auth/config notice:', error.message);
         return res.status(error.statusCode).json({
           success: false,
           code: error.code,
@@ -1363,18 +1437,14 @@ async function startServer() {
         callerEmail,
         callerEmailVerified,
         callerName,
-        zoomResolver: async ({ topic, startTimeIso, durationMinutes }) => {
-          return createZoomMeeting({ topic, startTimeIso, durationMinutes });
-        },
       });
 
-      return res.json({
+      const joinResponse: Record<string, any> = {
         success: true,
+        meetingProvider: result.meetingProvider,
         url: result.meetUrl,
         meetUrl: result.meetUrl,
-        googleMeetUrl: result.meetUrl,
-        hostMeetingLink: result.hostMeetingLink,
-        meetingLink: result.meetUrl,
+        meetingLink: result.zoomJoinUrl || result.meetUrl,
         eventId: result.eventId,
         meetingHostEmail: result.meetingHostEmail,
         organizerType: result.organizerType,
@@ -1382,7 +1452,22 @@ async function startServer() {
         accessType: result.accessType,
         role: result.isHostCaller ? 'host' : 'participant',
         reused: result.reused,
-      });
+      };
+
+      if (result.meetingProvider === 'google_meet') {
+        joinResponse.googleMeetUrl = result.meetUrl;
+      } else {
+        joinResponse.zoomJoinUrl = result.zoomJoinUrl || result.meetUrl;
+      }
+
+      if (result.isHostCaller && result.hostMeetingLink) {
+        joinResponse.hostMeetingLink = result.hostMeetingLink;
+        if (result.meetingProvider === 'zoom') {
+          joinResponse.startUrl = result.hostMeetingLink;
+        }
+      }
+
+      return res.json(joinResponse);
     } catch (error: any) {
       if (error instanceof ConsultationAuthError) {
         return res.status(error.statusCode).json({
@@ -1396,6 +1481,13 @@ async function startServer() {
           success: false,
           code: error.code,
           canCreateMeeting: error.canCreateMeeting,
+          error: error.message,
+        });
+      }
+      if (error instanceof LeaderZoomAuthRequiredError || error instanceof ZoomConfigurationError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
           error: error.message,
         });
       }
@@ -1465,6 +1557,7 @@ async function startServer() {
 
       let externalId: string | undefined;
       let provider: string = 'google_meet';
+      let zoomLeaderUid: string | null = null;
       let durationMinutes = 45;
       const startIso = startTime.toISOString();
 
@@ -1495,8 +1588,9 @@ async function startServer() {
           throw new RequestValidationError("Cancelled or completed consultations cannot be rescheduled.", 400);
         }
 
-        externalId = data.meeting?.externalId || data.calendarEventId || data.googleEventId;
-        provider = data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+        externalId = data.zoomMeetingId || data.meeting?.externalId || data.calendarEventId || data.googleEventId;
+        provider = data.meetingProvider || data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+        zoomLeaderUid = data.pastorId || data.leaderId || data.assignedPastorId || null;
         durationMinutes = Number(data.durationMinutes) > 0 ? Number(data.durationMinutes) : 45;
 
         const leaderId = data.leaderId || data.pastorId || null;
@@ -1637,9 +1731,10 @@ async function startServer() {
       // Update provider if meeting exists; meeting URL does NOT change
       if (externalId) {
         try {
-          if (provider === 'zoom') {
-            await updateZoomMeeting({
-              meetingId: externalId,
+          if (provider === 'zoom' && zoomLeaderUid) {
+            await updatePastorZoomMeeting({
+              leaderUid: zoomLeaderUid,
+              zoomMeetingId: externalId,
               startTimeIso: startIso,
               durationMinutes,
             });
@@ -1702,6 +1797,7 @@ async function startServer() {
 
       let externalId: string | undefined;
       let provider: string = 'google_meet';
+      let zoomLeaderUid: string | null = null;
 
       await firestore.runTransaction(async (tx) => {
         const snap = await tx.get(docRef);
@@ -1726,8 +1822,9 @@ async function startServer() {
           throw new RequestValidationError("Only the consultation member, assigned pastor/leader, or an admin can cancel this consultation.", 403);
         }
 
-        externalId = data.meeting?.externalId || data.calendarEventId || data.googleEventId;
-        provider = data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+        externalId = data.zoomMeetingId || data.meeting?.externalId || data.calendarEventId || data.googleEventId;
+        provider = data.meetingProvider || data.meeting?.provider || (data.meetingMethod === 'zoom' ? 'zoom' : 'google_meet');
+        zoomLeaderUid = data.pastorId || data.leaderId || data.assignedPastorId || null;
 
         const leaderId = data.leaderId || data.pastorId || null;
         let derivedSlotDocId: string | null = data.slotDocId || null;
@@ -1796,8 +1893,11 @@ async function startServer() {
 
       if (externalId) {
         try {
-          if (provider === 'zoom') {
-            await deleteZoomMeeting({ meetingId: externalId });
+          if (provider === 'zoom' && zoomLeaderUid) {
+            await deletePastorZoomMeeting({
+              leaderUid: zoomLeaderUid,
+              zoomMeetingId: externalId,
+            });
           }
         } catch (delErr: any) {
           console.warn("[server.ts] Provider deletion on cancel warning:", delErr?.message);

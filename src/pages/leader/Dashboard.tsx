@@ -163,7 +163,12 @@ export function LeaderDashboard() {
                       {consultation.meetingMethod !== 'in_person' && consultation.status === 'scheduled' && (
                         <JoinSessionButton
                           consultationId={consultation.id}
-                          initialMeetingLink={consultation.meetingLink || consultation.meetUrl || consultation.googleMeetUrl}
+                          meetingProvider={
+                            consultation.meetingProvider === 'zoom' || consultation.meetingMethod === 'zoom'
+                              ? 'zoom'
+                              : 'google_meet'
+                          }
+                          initialMeetingLink={consultation.zoomJoinUrl || consultation.meetingLink || consultation.meetUrl || consultation.googleMeetUrl}
                           buttonText="Join"
                           loadingText="Joining..."
                           role="leader"

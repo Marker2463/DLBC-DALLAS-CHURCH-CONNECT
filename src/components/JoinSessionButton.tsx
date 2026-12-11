@@ -11,10 +11,15 @@ import {
   createConsultationMeeting,
   joinConsultationMeeting,
 } from '../lib/googleMeetClient';
+import {
+  connectPastorZoomPopup,
+  createConsultationZoomMeeting,
+} from '../lib/zoomMeetClient';
 
 export interface JoinSessionButtonProps {
   consultationId: string;
   initialMeetingLink?: string | null;
+  meetingProvider?: 'google_meet' | 'zoom' | null;
   className?: string;
   buttonText?: string;
   loadingText?: string;
@@ -26,6 +31,8 @@ export interface JoinSessionButtonProps {
 
 export default function JoinSessionButton({
   consultationId,
+  initialMeetingLink,
+  meetingProvider,
   className,
   buttonText = 'Join Meeting',
   loadingText = 'Opening Meeting...',
@@ -36,8 +43,8 @@ export default function JoinSessionButton({
   const { firebaseUser, user, role } = useAuth();
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
-  const [showHostSetupModal, setShowHostSetupModal] = useState(false);
-  const [connectingGoogle, setConnectingGoogle] = useState(false);
+  const [showHostSetupModal, setShowHostSetupModal] = useState<'google_meet' | 'zoom' | null>(null);
+  const [connectingProvider, setConnectingProvider] = useState(false);
   const [manualMeetUrl, setManualMeetUrl] = useState('');
   const [savingManualUrl, setSavingManualUrl] = useState(false);
 
@@ -47,9 +54,14 @@ export default function JoinSessionButton({
     effectiveRole === 'leader' ||
     effectiveRole === 'admin';
 
+  const inferredProvider: 'google_meet' | 'zoom' =
+    meetingProvider === 'zoom' || initialMeetingLink?.includes('zoom.us')
+      ? 'zoom'
+      : 'google_meet';
+
   const openMeetingUrl = (meetUrl: string) => {
-    const isZoomSession = meetUrl.includes('zoom.us');
-    setShowHostSetupModal(false);
+    const isZoomSession = meetUrl.includes('zoom.us') || meetUrl.includes('zoomgov.com');
+    setShowHostSetupModal(null);
 
     if (onJoinSuccess) {
       onJoinSuccess(meetUrl);
@@ -57,9 +69,9 @@ export default function JoinSessionButton({
 
     showToast({
       variant: 'success',
-      title: isZoomSession ? 'Zoom Breakout Room Ready' : 'Meeting Room Ready',
+      title: isZoomSession ? 'Zoom Meeting Ready' : 'Meeting Room Ready',
       message: isZoomSession
-        ? 'Your Zoom breakout session is open in a new tab.'
+        ? 'Your Zoom consultation session is open in a new tab.'
         : 'Your Google Meet consultation room is open in a new tab.',
       action: {
         label: isZoomSession ? 'Open Zoom' : 'Open Meeting',
@@ -86,10 +98,49 @@ export default function JoinSessionButton({
       const isMeetingNotCreated =
         err?.status === 422 &&
         (err?.code === 'MEETING_NOT_CREATED' || err?.canCreateMeeting !== undefined);
+      const isZoomAuthRequired =
+        err?.status === 422 &&
+        (err?.code === 'LEADER_ZOOM_AUTH_REQUIRED' || err?.code === 'ZOOM_CONFIGURATION_ERROR');
 
-      // If the meeting hasn't been created yet and the signed-in caller is the assigned pastor/leader,
-      // attempt pastor-only meeting creation via their individual Google OAuth credentials.
+      const errProvider: 'google_meet' | 'zoom' =
+        err?.meetingProvider === 'zoom' || inferredProvider === 'zoom' ? 'zoom' : 'google_meet';
+
+      // If an assigned pastor clicks Join on an existing Zoom consultation whose host OAuth needs connecting
+      if (isZoomAuthRequired && canConfigureMeetRoom) {
+        setShowHostSetupModal('zoom');
+        return;
+      }
+
+      // If the meeting hasn't been created yet and the signed-in caller is an assigned pastor/leader,
+      // attempt pastor-only meeting creation via their individual OAuth credentials for the selected provider.
       if (isMeetingNotCreated && (canConfigureMeetRoom || err?.canCreateMeeting)) {
+        if (errProvider === 'zoom') {
+          try {
+            await createConsultationZoomMeeting(consultationId);
+            const joined = await joinConsultationMeeting(consultationId);
+            openMeetingUrl(joined.meetUrl);
+            return;
+          } catch (createErr: any) {
+            if (
+              createErr?.status === 422 &&
+              (createErr?.code === 'LEADER_ZOOM_AUTH_REQUIRED' ||
+                createErr?.code === 'ZOOM_CONFIGURATION_ERROR')
+            ) {
+              setShowHostSetupModal('zoom');
+              return;
+            }
+
+            showToast({
+              variant: createErr?.status === 403 ? 'warning' : 'error',
+              title: createErr?.status === 403 ? 'Access Restricted' : 'Unable to Create Zoom Meeting',
+              message:
+                createErr?.message ||
+                'Unable to create the Zoom meeting. Please connect your Zoom account in Settings.',
+            });
+            return;
+          }
+        }
+
         try {
           const created = await createConsultationMeeting(consultationId, {
             allowInteractiveAuth: true,
@@ -103,7 +154,7 @@ export default function JoinSessionButton({
             (createErr?.code === 'LEADER_GOOGLE_AUTH_REQUIRED' ||
               createErr?.code === 'MEET_CONFIGURATION_ERROR')
           ) {
-            setShowHostSetupModal(true);
+            setShowHostSetupModal('google_meet');
             return;
           }
 
@@ -118,7 +169,7 @@ export default function JoinSessionButton({
         }
       }
 
-      // Members must NEVER be prompted to connect Google Calendar or trigger Google OAuth
+      // Members must NEVER be prompted to connect Google Calendar or Zoom OAuth
       showToast({
         variant: isForbidden || isMeetingNotCreated ? 'warning' : 'error',
         title: isForbidden
@@ -128,7 +179,9 @@ export default function JoinSessionButton({
             : 'Unable to Join Meeting',
         message: isMeetingNotCreated
           ? err?.message ||
-            'Your assigned pastor or leader has not created the Google Meet link yet.'
+            `Your assigned pastor or leader has not created the ${
+              errProvider === 'zoom' ? 'Zoom' : 'Google Meet'
+            } link yet.`
           : err?.message ||
             'Unable to join the consultation meeting. Please try again.',
         duration: isMeetingNotCreated ? 10000 : undefined,
@@ -139,11 +192,11 @@ export default function JoinSessionButton({
   };
 
   const handleConnectGoogle = async () => {
-    setConnectingGoogle(true);
+    setConnectingProvider(true);
     try {
       const mode = await connectPastorGoogleCalendar(user?.email || undefined);
       if (mode === 'popup') {
-        setShowHostSetupModal(false);
+        setShowHostSetupModal(null);
         await executeJoin();
       }
     } catch (oauthErr: any) {
@@ -155,7 +208,28 @@ export default function JoinSessionButton({
           'Unable to start Google Calendar authorization. Please open Settings to connect your account.',
       });
     } finally {
-      setConnectingGoogle(false);
+      setConnectingProvider(false);
+    }
+  };
+
+  const handleConnectZoom = async () => {
+    setConnectingProvider(true);
+    try {
+      const mode = await connectPastorZoomPopup();
+      if (mode === 'popup') {
+        setShowHostSetupModal(null);
+        await executeJoin();
+      }
+    } catch (oauthErr: any) {
+      showToast({
+        variant: 'error',
+        title: 'Zoom Authorization Failed',
+        message:
+          oauthErr?.message ||
+          'Unable to authorize your Zoom account. Please open Settings to connect Zoom.',
+      });
+    } finally {
+      setConnectingProvider(false);
     }
   };
 
@@ -222,7 +296,7 @@ export default function JoinSessionButton({
         </span>
       </button>
 
-      {showHostSetupModal && canConfigureMeetRoom && (
+      {showHostSetupModal === 'google_meet' && canConfigureMeetRoom && (
         <div
           role="dialog"
           aria-modal="true"
@@ -244,7 +318,7 @@ export default function JoinSessionButton({
               </div>
               <button
                 type="button"
-                onClick={() => setShowHostSetupModal(false)}
+                onClick={() => setShowHostSetupModal(null)}
                 aria-label="Close modal"
                 className="p-1.5 rounded-lg text-primary-muted hover:bg-primary/5 hover:text-primary cursor-pointer"
               >
@@ -255,10 +329,10 @@ export default function JoinSessionButton({
             <button
               type="button"
               onClick={handleConnectGoogle}
-              disabled={connectingGoogle || savingManualUrl}
+              disabled={connectingProvider || savingManualUrl}
               className="w-full min-h-[44px] bg-[#1c202e] hover:bg-[#1c202e]/90 text-white rounded-xl px-4 py-3 font-sans text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
             >
-              {connectingGoogle ? (
+              {connectingProvider ? (
                 <>
                   <Loader2 size={15} className="animate-spin" />
                   <span>Redirecting to Google...</span>
@@ -294,7 +368,7 @@ export default function JoinSessionButton({
               <div className="flex flex-col sm:flex-row gap-2">
                 <button
                   type="submit"
-                  disabled={savingManualUrl || connectingGoogle || !manualMeetUrl.trim()}
+                  disabled={savingManualUrl || connectingProvider || !manualMeetUrl.trim()}
                   className="flex-1 min-h-[42px] bg-primary hover:bg-primary/90 text-white rounded-lg px-4 py-2 font-sans text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {savingManualUrl ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
@@ -303,7 +377,7 @@ export default function JoinSessionButton({
                 <button
                   type="button"
                   onClick={() => {
-                    setShowHostSetupModal(false);
+                    setShowHostSetupModal(null);
                     navigate('/settings');
                   }}
                   className="min-h-[42px] px-4 py-2 rounded-lg border border-primary/15 bg-surface hover:bg-primary/5 text-primary font-sans text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
@@ -313,6 +387,70 @@ export default function JoinSessionButton({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showHostSetupModal === 'zoom' && canConfigureMeetRoom && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`zoom-setup-title-${consultationId}`}
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4 text-left"
+        >
+          <div className="bg-surface text-primary w-full max-w-md rounded-2xl shadow-2xl border border-primary/15 p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id={`zoom-setup-title-${consultationId}`}
+                  className="font-serif text-xl text-primary font-semibold"
+                >
+                  Connect Zoom Account to Host
+                </h3>
+                <p className="font-sans text-xs text-primary-muted mt-1 leading-relaxed">
+                  Connect your individual Zoom account so DLBC Church Connect can create and start this Zoom consultation using your host permissions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHostSetupModal(null)}
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-primary-muted hover:bg-primary/5 hover:text-primary cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={handleConnectZoom}
+                disabled={connectingProvider}
+                className="flex-1 min-h-[44px] bg-[#1c202e] hover:bg-[#1c202e]/90 text-white rounded-xl px-4 py-3 font-sans text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
+              >
+                {connectingProvider ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>Connecting to Zoom...</span>
+                  </>
+                ) : (
+                  <>
+                    <Video size={15} />
+                    <span>Connect Zoom</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHostSetupModal(null);
+                  navigate('/settings');
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-primary/15 bg-surface hover:bg-primary/5 text-primary font-sans text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span>Settings</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
