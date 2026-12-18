@@ -27,7 +27,6 @@ export function generateGoogleCalendarUrl(consultation: Consultation): string {
   const isOnline = consultation.meetingMethod !== 'in_person';
   const isZoom =
     consultation.meetingProvider === 'zoom' || consultation.meetingMethod === 'zoom';
-  const breakoutName = consultation.zoomBreakoutRoom?.roomName;
 
   const details = encodeURIComponent(
     `DLBC Church Connect — Confidential Pastoral Care Session\n\n` +
@@ -35,7 +34,6 @@ export function generateGoogleCalendarUrl(consultation: Consultation): string {
     `• Spiritual Leader / Pastor: ${consultation.leaderName || 'Pastoral Team'}\n` +
     `• Category: ${consultation.category || 'General Consultation'}\n` +
     `• Urgency: ${(consultation.urgency || 'Normal').toUpperCase()}\n` +
-    (isZoom && breakoutName ? `• Zoom Room: ${breakoutName}\n` : '') +
     (meetUrl
       ? `• Video Room (${isZoom ? 'Zoom' : 'Google Meet'}): ${meetUrl}\n`
       : '') +

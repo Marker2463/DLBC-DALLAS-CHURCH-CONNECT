@@ -101,20 +101,58 @@ export function decryptZoomSecret(payload: string): string {
   return decrypted.toString('utf8');
 }
 
+const ALLOWED_ZOOM_DOMAINS = ['zoom.us', 'zoomgov.com'] as const;
+
+function isValidEmailAddress(value: string): boolean {
+  if (!value || value.length > 254) return false;
+  if (/\s/.test(value)) return false;
+  const atIndex = value.indexOf('@');
+  if (atIndex <= 0 || atIndex !== value.lastIndexOf('@')) return false;
+  const local = value.slice(0, atIndex);
+  const domain = value.slice(atIndex + 1);
+  if (!local || local.length > 64 || !domain || domain.length > 253) return false;
+  if (domain.startsWith('.') || domain.endsWith('.') || !domain.includes('.')) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 32 || code === 127) return false;
+  }
+  const labels = domain.split('.');
+  for (const label of labels) {
+    if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-')) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function normalizeEmail(email?: string | null): string | null {
   if (!email || typeof email !== 'string') return null;
   const clean = email.trim().toLowerCase();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) ? clean : null;
+  return isValidEmailAddress(clean) ? clean : null;
+}
+
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
 }
 
 export function isValidZoomJoinUrl(rawUrl?: string | null): string | null {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 2048) return null;
   try {
     const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      return null;
+    }
     const host = parsed.hostname.toLowerCase();
-    if (parsed.protocol !== 'https:' || (host !== 'zoom.us' && !host.endsWith('.zoom.us'))) {
+    const isAllowedHost = ALLOWED_ZOOM_DOMAINS.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    );
+    if (!isAllowedHost) {
       return null;
     }
     return trimmed;
@@ -141,29 +179,35 @@ export function getZoomBasicAuthHeader(): string {
   return `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
 }
 
-const PLACEHOLDER_URL_MARKERS = [
+const PLACEHOLDER_HOST_NAMES = new Set([
   'my_app_url',
   'your_api_domain',
   'your_production_domain',
   'your_domain',
   'your-dev-url',
   'example.com',
-];
+]);
+
+function isPlaceholderHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (PLACEHOLDER_HOST_NAMES.has(host)) return true;
+  if (host.endsWith('.example.com')) return true;
+  return false;
+}
 
 function parseConfiguredHttpUrl(raw?: string | null): string | null {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
-  if (PLACEHOLDER_URL_MARKERS.some((marker) => lower.includes(marker))) {
-    return null;
-  }
+  if (!trimmed || trimmed.length > 2048) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return null;
     }
-    return parsed.toString().replace(/\/+$/, '');
+    if (isPlaceholderHostname(parsed.hostname)) {
+      return null;
+    }
+    return stripTrailingSlashes(parsed.toString());
   } catch {
     return null;
   }

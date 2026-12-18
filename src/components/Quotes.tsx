@@ -8,6 +8,20 @@ interface QuoteFeatureProps {
   showDecorativeGlyph?: boolean;
 }
 
+const OUTER_QUOTE_CHARS = new Set(['"', '“', '”', "'"]);
+
+function stripOuterQuotes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && (OUTER_QUOTE_CHARS.has(value[start]) || value[start].trim() === '')) {
+    start += 1;
+  }
+  while (end > start && (OUTER_QUOTE_CHARS.has(value[end - 1]) || value[end - 1].trim() === '')) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
 export function QuoteFeature({
   quote,
   citation,
@@ -15,7 +29,7 @@ export function QuoteFeature({
   showDecorativeGlyph = false,
 }: QuoteFeatureProps) {
   // Strip any existing quotes and wrap with curly quotes “ ”
-  const cleanQuote = quote.replace(/^["“”'\s]+/, '').replace(/["“”'\s]+$/, '').trim();
+  const cleanQuote = stripOuterQuotes(quote);
 
   return (
     <div className={cn('text-center max-w-3xl mx-auto py-8 relative', className)}>
@@ -43,7 +57,7 @@ interface QuoteInlineProps {
 }
 
 export function QuoteInline({ quote, citation, className }: QuoteInlineProps) {
-  const cleanQuote = quote.replace(/^["“”'\s]+/, '').replace(/["“”'\s]+$/, '').trim();
+  const cleanQuote = stripOuterQuotes(quote);
 
   return (
     <div className={cn('border-l-2 border-secondary/50 pl-4 py-1', className)}>

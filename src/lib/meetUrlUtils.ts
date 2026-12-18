@@ -14,7 +14,7 @@ export function isSyntheticMeetUrl(url?: string | null, appointmentId?: string):
     return false;
   }
 
-  if (parsedUrl.protocol !== 'https:' || parsedUrl.host !== 'meet.google.com') {
+  if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname.toLowerCase() !== 'meet.google.com') {
     return false;
   }
 
@@ -42,8 +42,7 @@ export function isSyntheticMeetUrl(url?: string | null, appointmentId?: string):
   if (appointmentId) {
     const safeId = appointmentId.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
     const safeWithPadding = safeId.padEnd(10, 'x');
-    const syntheticCode = `${safeWithPadding.slice(0, 3)}-${safeWithPadding.slice(3, 7)}-${safeWithPadding.slice(7, 10)}`;
-    if (trimmed.includes(syntheticCode.toLowerCase())) {
+    if (code === safeWithPadding.toLowerCase()) {
       return true;
     }
   }

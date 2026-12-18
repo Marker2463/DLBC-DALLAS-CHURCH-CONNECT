@@ -170,12 +170,33 @@ export interface HostOAuthClientResult {
 }
 
 const MEET_URL_REGEX = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isValidEmailAddress(value: string): boolean {
+  if (!value || value.length > 254) return false;
+  if (/\s/.test(value)) return false;
+  const atIndex = value.indexOf('@');
+  if (atIndex <= 0 || atIndex !== value.lastIndexOf('@')) return false;
+  const local = value.slice(0, atIndex);
+  const domain = value.slice(atIndex + 1);
+  if (!local || local.length > 64 || !domain || domain.length > 253) return false;
+  if (domain.startsWith('.') || domain.endsWith('.') || !domain.includes('.')) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 32 || code === 127) return false;
+  }
+  const labels = domain.split('.');
+  for (const label of labels) {
+    if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-')) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function normalizeEmail(email?: string | null): string | null {
   if (!email || typeof email !== 'string') return null;
   const clean = email.toLowerCase().trim();
-  return EMAIL_REGEX.test(clean) ? clean : null;
+  return isValidEmailAddress(clean) ? clean : null;
 }
 
 /**
@@ -1131,13 +1152,11 @@ export function extractValidStoredMeetingUrls(
     const trimmed = candidate.trim();
     if (!trimmed || isSyntheticMeetUrl(trimmed, consultationId)) continue;
     if (method === 'zoom') {
-      try {
-        const parsed = new URL(trimmed);
-        if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase().endsWith('zoom.us')) {
-          attendeeUrl = trimmed;
-          break;
-        }
-      } catch {}
+      const validZoom = isValidZoomJoinUrl(trimmed);
+      if (validZoom) {
+        attendeeUrl = validZoom;
+        break;
+      }
     } else {
       const normalized = normalizeGoogleMeetUrl(trimmed);
       if (normalized) {
@@ -1154,13 +1173,11 @@ export function extractValidStoredMeetingUrls(
     const trimmed = candidate.trim();
     if (!trimmed || isSyntheticMeetUrl(trimmed, consultationId)) continue;
     if (method === 'zoom') {
-      try {
-        const parsed = new URL(trimmed);
-        if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase().endsWith('zoom.us')) {
-          hostUrl = trimmed;
-          break;
-        }
-      } catch {}
+      const validZoom = isValidZoomJoinUrl(trimmed);
+      if (validZoom) {
+        hostUrl = validZoom;
+        break;
+      }
     } else {
       const normalized = normalizeGoogleMeetUrl(trimmed);
       if (normalized) {

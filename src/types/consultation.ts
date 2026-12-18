@@ -57,25 +57,6 @@ export interface Appointment {
   updatedAt: string;
 }
 
-export interface ZoomBreakoutRoom {
-  meetingId: string;
-  meetingUrl: string;
-  roomId: string;
-  roomName: string;
-  roomNumber: number;
-  leaderId?: string | null;
-  leaderName?: string | null;
-  leaderEmail?: string | null;
-  memberId?: string | null;
-  memberName?: string | null;
-  memberEmail?: string | null;
-  participants: string[];
-  zoomApiSynced: boolean;
-  status: 'assigned' | 'active' | 'closed';
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface Consultation {
   id: string;
   memberId: string;
@@ -124,16 +105,12 @@ export interface Consultation {
   cancelledAt?: Timestamp | string | null;
   cancelledBy?: 'member' | 'leader' | null;
   cancellationReason?: string | null;
-  zoomBreakoutRoom?: ZoomBreakoutRoom | null;
   meeting?: {
     provider?: 'zoom' | 'google_meet';
     url?: string;
     hostUrl?: string;
     externalId?: string;
     zoomMeetingId?: string;
-    breakoutRoomId?: string;
-    breakoutRoomName?: string;
-    breakoutRoomNumber?: number;
     createdAt?: string;
     createdBy?: string;
     status?: string;

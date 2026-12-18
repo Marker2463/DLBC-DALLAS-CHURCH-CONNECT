@@ -26,6 +26,7 @@ import {
 import {
   createConsultationZoomMeetingAsLeader,
   deletePastorZoomMeeting,
+  isValidZoomJoinUrl,
   LeaderZoomAuthRequiredError,
   updatePastorZoomMeeting,
   ZoomConfigurationError,
@@ -116,30 +117,14 @@ function isValidSessionMeetingUrl(rawUrl: unknown, consultationId: string, metho
   if (!trimmed || isSyntheticMeetUrl(trimmed, consultationId)) return null;
 
   if (method === 'zoom') {
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase().endsWith('zoom.us')) {
-        return trimmed;
-      }
-    } catch {
-      return null;
-    }
-    return null;
+    return isValidZoomJoinUrl(trimmed);
   }
 
   // Accept valid Google Meet links (`https://meet.google.com/xxx-yyyy-zzz`) or Zoom URLs
   const meetNormalized = normalizeGoogleMeetUrl(trimmed);
   if (meetNormalized) return meetNormalized;
 
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase().endsWith('zoom.us')) {
-      return trimmed;
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  return isValidZoomJoinUrl(trimmed);
 }
 
 function extractStoredConsultationUrls(

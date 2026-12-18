@@ -22,10 +22,12 @@ import {
   exchangeZoomAuthCode,
   getPastorZoomAccessToken,
   getZoomConsultationMeetingForJoin,
+  isValidZoomJoinUrl,
   resetZoomCachesForTests,
   resolveZoomRedirectUri,
   updatePastorZoomMeeting,
 } from '../src/server/zoom';
+import { isZoomMeetingUrl, validateMeetingUrl } from '../src/lib/meetingValidation';
 
 function createMockFirestore(
   initialCollections: Record<string, Record<string, Record<string, any>>> = {}
@@ -751,6 +753,32 @@ async function runTests() {
     (err: any) => err instanceof ZoomConfigurationError,
     'Production must reject localhost Zoom redirect URIs'
   );
+
+  // 14. Strict URL sanitization, ReDoS-free checks & breakout room removal
+  console.log('14. Verifying strict URL host validation, ReDoS-safe patterns, and removed breakout room files...');
+  assert.equal(isValidZoomJoinUrl('https://zoom.us/j/89412345678'), 'https://zoom.us/j/89412345678');
+  assert.equal(isValidZoomJoinUrl('https://us06web.zoom.us/j/89412345678?pwd=abc'), 'https://us06web.zoom.us/j/89412345678?pwd=abc');
+  assert.equal(isValidZoomJoinUrl('https://dlbc.zoomgov.com/j/89412345678'), 'https://dlbc.zoomgov.com/j/89412345678');
+  assert.equal(isValidZoomJoinUrl('https://evil-zoom.us/j/89412345678'), null);
+  assert.equal(isValidZoomJoinUrl('https://zoom.us.evil.com/j/89412345678'), null);
+  assert.equal(isValidZoomJoinUrl('https://evil.com/zoom.us/j/89412345678'), null);
+  assert.equal(isValidZoomJoinUrl('https://user:pass@zoom.us/j/89412345678'), null);
+  assert.equal(isValidZoomJoinUrl('http://zoom.us/j/89412345678'), null);
+
+  assert.equal(isZoomMeetingUrl('https://us06web.zoom.us/j/89412345678'), true);
+  assert.equal(isZoomMeetingUrl('https://evil-zoom.us/j/89412345678'), false);
+  assert.equal(isZoomMeetingUrl('https://evil.com/?u=zoom.us'), false);
+
+  assert.equal(validateMeetingUrl('https://meet.google.com/abc-defg-hij'), true);
+  assert.equal(validateMeetingUrl('https://meet.google.com/new'), false);
+  assert.equal(validateMeetingUrl('https://meet.google.com/new/abc'), false);
+  assert.equal(validateMeetingUrl('https://evil-zoom.us/j/123'), false);
+  assert.equal(validateMeetingUrl('https://zoom.us.evil.org/j/123'), false);
+  assert.equal(validateMeetingUrl('https://us06web.zoom.us/j/123'), true);
+
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'server/zoomBreakoutRoutes.ts')), false);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'src/server/zoomBreakout.ts')), false);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'src/lib/zoom.ts')), false);
 
   console.log('\nAll Zoom OAuth and consultation meeting tests passed!');
 }

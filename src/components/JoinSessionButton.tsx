@@ -15,6 +15,7 @@ import {
   connectPastorZoomPopup,
   createConsultationZoomMeeting,
 } from '../lib/zoomMeetClient';
+import { isZoomMeetingUrl } from '../lib/meetingValidation';
 
 export interface JoinSessionButtonProps {
   consultationId: string;
@@ -55,12 +56,12 @@ export default function JoinSessionButton({
     effectiveRole === 'admin';
 
   const inferredProvider: 'google_meet' | 'zoom' =
-    meetingProvider === 'zoom' || initialMeetingLink?.includes('zoom.us')
+    meetingProvider === 'zoom' || isZoomMeetingUrl(initialMeetingLink)
       ? 'zoom'
       : 'google_meet';
 
   const openMeetingUrl = (meetUrl: string) => {
-    const isZoomSession = meetUrl.includes('zoom.us') || meetUrl.includes('zoomgov.com');
+    const isZoomSession = isZoomMeetingUrl(meetUrl);
     setShowHostSetupModal(null);
 
     if (onJoinSuccess) {

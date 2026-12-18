@@ -114,9 +114,17 @@ interface AppointmentRecord {
   status?: string;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function getAppWebUrl(req?: Request): string {
-  if (process.env.APP_WEB_URL) return process.env.APP_WEB_URL.replace(/\/+$/, '');
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+  if (process.env.APP_WEB_URL) return stripTrailingSlashes(process.env.APP_WEB_URL.trim());
+  if (process.env.APP_URL) return stripTrailingSlashes(process.env.APP_URL.trim());
   if (req) {
     const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
     const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
